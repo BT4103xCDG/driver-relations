@@ -1,0 +1,4 @@
+# The simulation, on top of the review app's ../requirements.txt:  pip install -r requirements.txt -r simulation/requirements.txt
+reportlab>=4.0                  # generated insurance PDFs
+rapidocr-onnxruntime>=1.4       # OCR of photos and scanned PDFs (the pipeline imports it when it reads a document)
+openpyxl                        # the pipeline's mock data loading
