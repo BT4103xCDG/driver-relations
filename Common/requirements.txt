@@ -1,0 +1,17 @@
+# Runtime dependencies for the shared platform and DR-10 / DR-13.
+# On Databricks serverless, pandas, pyarrow, numpy, pillow and mlflow are already installed.
+pandas>=2.2
+pyarrow>=15
+numpy
+pillow
+rapidfuzz>=3.0
+pdfplumber>=0.11
+pypdf>=4.0
+reportlab>=4.0
+opencv-python==4.10.0.84         # pinned: newer wheels abort at import on Databricks (OpenSSL FIPS self-test failure)
+rapidocr-onnxruntime>=1.2.3        # OCR engine: pure pip install (Tesseract cannot be apt-installed on serverless)
+msoffcrypto-tool>=5.0            # DR-13: read the password-protected drivers.xlsx
+beautifulsoup4                   # DR-13: parse the OneMotoring result page
+mlflow                           # experiment tracking (preinstalled on Databricks)
+streamlit                        # officer review app
+pyyaml                           # config.yml

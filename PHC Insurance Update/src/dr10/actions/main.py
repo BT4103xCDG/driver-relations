@@ -1,0 +1,137 @@
+"""INS-9: what an officer can do with a case, and what happens in FMS when they approve (FR5, I7, I9).
+
+Every action is recorded in the case audit trail under the officer's id. The ONLY code path that writes to FMS is
+`approve`, and the FMS adapter itself refuses writes without an approval id that exists in that audit trail.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from cdg_common.adapters import EmailMessage
+
+from .. import states
+from ..context import Context
+from ..ingestion.reminders import usable_email
+from ..validate_insurance.responses import send_resubmission
+
+CORRECTIONS = "dr10.officer_corrections"
+APPROVABLE = {states.AUTO_VERIFIED, states.NEEDS_REVIEW}
+EDITABLE = {"start": "proposed_start", "end": "proposed_end", "insurer": "insurer", "policy_no": "policy_no", "policy_holder": "policy_holder"}
+
+
+class ActionError(Exception):
+    pass
+
+
+def _notify(ctx: Context, case: dict[str, Any], template: str, **values: Any) -> dict[str, str]:
+    """Email built from the ref template `<template>_email` (drivers without an email are phoned by the officer)."""
+    driver = ctx.fms.get_driver(case["subject_key"]) or {}
+    email = usable_email(driver.get("EMAIL")) if "NO_EMAIL" not in case["exception_codes"] else None
+    if not email:
+        return {}
+    base = dict(token=case["case_id"], veh=case["subject_key"], name=(case["attrs"].get("driver_name") or "driver").title(), **values)
+    text = ctx.config.render(f"{template}_email", **base)
+    return {"email": ctx.mailbox.send(EmailMessage("", ctx.config.get("sim.dr_address"), [email], text["subject"], text["body"], ctx.clock.now_iso()))}
+
+
+def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | None = None, review_seconds: float | None = None,
+            bulk: bool = False) -> dict[str, Any]:
+    """Approve a case: record the approval, write the (possibly edited) insurance period to FMS with the document attached,
+    acknowledge the driver, and close the case (or keep it open as INTERIM_COVER for a cover note)."""
+    book = ctx.casebook()
+    case = book.get(case_id)
+    if case is None:
+        raise ActionError(f"unknown case {case_id}")
+    if case["status"] not in APPROVABLE:
+        raise ActionError(f"{case_id} is {case['status']}: only AUTO_VERIFIED or NEEDS_REVIEW cases can be approved")
+    a = case["attrs"]
+    values = {f: a.get(attr) for f, attr in EDITABLE.items()}
+    corrections = []
+    for field, new in (edits or {}).items():
+        if field not in EDITABLE:
+            raise ActionError(f"field {field!r} cannot be edited")
+        if new != values[field]:
+            corrections.append(dict(case_id=case_id, doc_key=a.get("doc_key"), field=field, extracted=values[field], corrected=new,
+                                    officer=officer, ts=ctx.clock.now_iso()))
+            values[field] = new
+    if not values["end"] or not values["start"]:
+        raise ActionError(f"{case_id}: a start and an end date are required before approval (edit them in)")
+    interim = bool(a.get("interim"))
+    approval_id = book.approve(case_id, officer, reason="bulk approval" if bulk else "approved", payload={"edits": corrections, "interim": interim})
+    book.flush()                                                              # the FMS adapter checks the audit trail
+    veh = case["subject_key"]
+    ctx.fms.update_insurance(veh, values["start"], values["end"], values["insurer"], values["policy_no"], approval_id,
+                             doc_type="COVER_LETTER" if interim else "COI", interim=interim, policy_holder=values["policy_holder"])
+    evidence = a.get("doc_key") and case.get("evidence_uri")
+    if evidence and Path(evidence).exists():
+        ctx.fms.attach_evidence(veh, f"{veh}_{values['end']}{Path(evidence).suffix}", Path(evidence).read_bytes(), approval_id)
+    book = ctx.casebook()
+    seconds = float(ctx.config.threshold("bulk_approve_seconds_per_case" if bulk else "review_seconds_per_case", 45)) if review_seconds is None else review_seconds
+    ctx.metrics.record(case_id, "dr10", "officer_bulk_approve" if bulk else "officer_review", seconds=0, officer_seconds=seconds, actor=officer)
+    if interim:
+        book.transition(case_id, states.INTERIM_COVER, actor=officer, reason=f"cover note accepted until {values['end']}", event_type="INTERIM_APPROVED",
+                        fms_update_status="INTERIM", fms_update_dt=ctx.clock.now_iso(), interim_end=values["end"], approval_id=approval_id,
+                        next_action="AWAIT_OFFICIAL_COI", next_action_date=(ctx.run_date + timedelta(days=int(ctx.config.threshold("cover_note_days", 30)) - 10)).isoformat())
+        sent = _notify(ctx, book.get(case_id), "interim", until=values["end"])
+    else:
+        book.transition(case_id, states.FMS_UPDATED, actor=officer, reason="FMS updated", event_type="FMS_UPDATED", fms_update_status="UPDATED",
+                        fms_update_dt=ctx.clock.now_iso(), approval_id=approval_id)
+        sent = _notify(ctx, book.get(case_id), "ack", start=values["start"], end=values["end"])
+        if book.record_event(case_id, "ACK_SENT", payload=sent, idem_key=f"ack:{case_id}:{approval_id}"):
+            book.update(case_id, ack_sent_at=ctx.clock.now_iso())
+        book.transition(case_id, states.CLOSED, actor=officer, reason="acknowledged", next_action=None, next_action_date=None)
+    book.flush()
+    ctx.metrics.flush()
+    if corrections:
+        ctx.store.append(CORRECTIONS, pd.DataFrame(corrections))
+    return {"case_id": case_id, "approval_id": approval_id, "interim": interim, "start": values["start"], "end": values["end"], "notified": sent,
+            "corrections": len(corrections)}
+
+
+def bulk_approve(ctx: Context, case_ids: list[str], officer: str) -> dict[str, Any]:
+    """Approve many AUTO_VERIFIED cases in one action (about 4 officer-seconds each instead of a full review)."""
+    done, failed = [], []
+    for case_id in case_ids:
+        case = ctx.casebook().get(case_id)
+        if case is None or case["status"] != states.AUTO_VERIFIED:
+            failed.append((case_id, "only AUTO_VERIFIED cases can be bulk-approved"))
+            continue
+        if case["attrs"].get("interim"):
+            failed.append((case_id, "cover notes are approved one at a time (they only extend FMS temporarily)"))
+            continue
+        try:
+            done.append(approve(ctx, case_id, officer, bulk=True))
+        except ActionError as err:
+            failed.append((case_id, str(err)))
+    return {"approved": len(done), "failed": failed}
+
+
+def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list[str], note: str = "") -> dict[str, Any]:
+    book = ctx.casebook()
+    case = book.get(case_id)
+    if case is None or case["status"] not in (states.NEEDS_REVIEW, states.AUTO_VERIFIED, states.INTERIM_COVER, states.ESCALATED):
+        raise ActionError(f"{case_id} cannot be sent back from {case and case['status']}")
+    hard = [r for r in reasons if (ctx.config.reasons().get(r) or {}).get("severity") == "hard"]
+    if not hard:
+        raise ActionError("choose at least one reason the driver can act on (hard reason)")
+    followup_days = int(ctx.config.threshold("resubmission_followup_days", 7))
+    book.transition(case_id, states.RESUBMISSION_REQUESTED, actor=officer, reason=note or ",".join(hard), event_type="OFFICER_REJECTED",
+                    reasons=hard, next_action="AWAIT_DRIVER", next_action_date=(ctx.run_date + timedelta(days=followup_days)).isoformat())
+    sent = send_resubmission(ctx, book.get(case_id), f"officer:{case_id}:{ctx.clock.now_iso()}", hard)
+    book.record_event(case_id, "RESUBMISSION_SENT", actor=officer, reason=",".join(hard), payload=sent)
+    ctx.metrics.record(case_id, "dr10", "officer_review", seconds=0, officer_seconds=float(ctx.config.threshold("review_seconds_per_case", 45)), actor=officer)
+    book.flush()
+    ctx.metrics.flush()
+    return {"case_id": case_id, "notified": sent}
+
+
+def escalate(ctx: Context, case_id: str, officer: str, note: str = "") -> None:
+    book = ctx.casebook()
+    book.transition(case_id, states.ESCALATED, actor=officer, reason=note or "escalated by officer", event_type="OFFICER_ESCALATED",
+                    next_action="CALL", next_action_date=ctx.run_date.isoformat())
+    book.record_event(case_id, "CALL_TASK_CREATED", actor=officer, reason=note, idem_key=f"call:{case_id}")
+    book.flush()

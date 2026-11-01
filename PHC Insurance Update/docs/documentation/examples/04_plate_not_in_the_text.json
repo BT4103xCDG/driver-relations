@@ -1,0 +1,29 @@
+{
+  "doc_type": "COI",
+  "fields": {
+    "vehicle_no": "SMH3292H",
+    "policy_holder": "LIM KIM CHEW",
+    "insurer": "ETIQA",
+    "policy_no": "EM-26-123456",
+    "start": "2026-11-01",
+    "end": "2027-10-31",
+    "issue": "2026-10-20"
+  },
+  "end_candidates": [
+    "2027-10-31"
+  ],
+  "grounded": {
+    "vehicle_no": false,
+    "policy_holder": true,
+    "insurer": true,
+    "policy_no": true,
+    "start": true,
+    "end": true,
+    "issue": true
+  },
+  "ocr_conf": 0.88,
+  "engine": "rapidocr",
+  "markdown_uri": null,
+  "flags": [],
+  "note": null
+}

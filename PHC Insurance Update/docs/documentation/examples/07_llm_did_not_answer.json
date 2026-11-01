@@ -1,0 +1,29 @@
+{
+  "doc_type": "COI",
+  "fields": {
+    "vehicle_no": null,
+    "policy_holder": null,
+    "insurer": null,
+    "policy_no": null,
+    "start": null,
+    "end": null,
+    "issue": null
+  },
+  "end_candidates": [],
+  "grounded": {
+    "vehicle_no": false,
+    "policy_holder": false,
+    "insurer": false,
+    "policy_no": false,
+    "start": false,
+    "end": false,
+    "issue": false
+  },
+  "ocr_conf": 1.0,
+  "engine": "pdf_text",
+  "markdown_uri": null,
+  "flags": [
+    "EXTRACTION_FAILED"
+  ],
+  "note": "no LLM provider configured"
+}

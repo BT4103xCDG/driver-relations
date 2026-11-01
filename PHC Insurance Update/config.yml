@@ -1,0 +1,103 @@
+# DR-10 configuration: everything that is not code lives in this one file.
+#   app / sim / paths / databricks / llm    settings read with config.get("sim.dr_address")
+#   thresholds                 business numbers (a table in the store named ref.thresholds overrides any of them without a code change)
+#   reminder_calendar, reason_catalog, templates   the business tables
+# Environment variables still win for per-machine choices: CDG_DATABRICKS_MODEL, CDG_DATA_ROOT, CDG_OFFICER.
+
+app:                                  # the officer review app (app/main.py)
+  page_title: DR-10 PHC insurance review
+  layout: wide
+  default_officer: officer.demo
+  queue_hidden_by_default: [RESUBMISSION_REQUESTED]      # statuses the Queue tab does not show until you ask
+  dashboard:
+    default_group_by: bucket (days to expiry)            # status | bucket (days to expiry) | both
+    default_sort_by: bucket (days to expiry)             # bucket (days to expiry) | cases
+
+sim:                                  # the simulated outside world (simulate_connection/)
+  dr_address: driver.relations@cdg-sim.example           # the Driver Relations mailbox address
+  folder: sim                                            # under the data root: <root>/sim/...
+  fms_db_file: fms_ins.sqlite
+  mailbox_folder: mailbox
+  test_documents_received_at: "09:00"                    # time of day (HH:MM) the setup phase stamps on the test-document emails
+
+paths:                                # relative to this file
+  test_pack_dir: Data/Mock PHC Insurance Test Pack       # the CDG test documents (the only real files that go through OCR)
+  mock_data_dir: mock_data                               # the mock FMS records (csv) loaded by the setup command
+
+databricks:                           # when the code runs on Databricks (context.py, cdg_common/env.py)
+  catalog: workspace                                     # Unity Catalog catalog for the Delta tables ($CDG_CATALOG overrides). Use cdg_dr where you may create catalogs
+  local_data_dir: /tmp/cdg_dr10                          # the mock FMS and mailbox (SQLite) live on the compute's local disk: SQLite cannot run on a UC volume (disk I/O error)
+  schema_suffix: ""                                       # "_test" keeps a separate copy of every table (dr10_test, ops_test, ...) and of the files volume; $CDG_SCHEMA_SUFFIX overrides
+  files_volume: /Volumes/{catalog}/{schema}/files            # the driver documents and the OCR markdown live on this Unity Catalog volume, so they outlive the compute
+
+llm:                                  # cdg_common/llm.py: the Databricks Foundation Model endpoint (never Claude)
+  endpoint: databricks-meta-llama-3-3-70b-instruct       # $CDG_DATABRICKS_MODEL overrides it
+  budget:                                                # our own cap on usage; the workspace enforces its own limits on top
+    requests_per_minute: 30
+    tokens_per_minute: 20000
+    requests_per_day: 2000
+    tokens_per_day: 1000000
+  extraction_max_tokens: 500                             # answer size for the field extraction call
+  summary_max_tokens: 250                                # answer size for the failed-checks summary call
+
+thresholds:
+  cover_note_days: 30      # A cover note is valid for this many days from its issue date (I7)
+  interim_extension_months: 1      # FMS validity is extended by this many months on an accepted cover note (I7)
+  min_remaining_days: 30      # V4: a renewal must still be valid for at least this many days after the run date
+  report_window_days: 60      # The FMS alert report lists vehicles expiring within this many days (plus overdue and uninsured)
+  overdue_repeat_days: 7      # Overdue / uninsured vehicles are re-reminded this often
+  resubmission_followup_days: 7      # Resubmission requests are chased this often (weekly review)
+  call_task_days: 7      # At or below this many days to expiry with no valid document an officer call task is created
+  ocr_min_confidence: 0.50      # OCR lines below this confidence are ignored when building document text
+  unreadable_min_chars: 40      # Documents yielding fewer characters than this are UNREADABLE
+  review_seconds_per_case: 45      # Simulated officer time to review one NEEDS_REVIEW case (AR3)
+  bulk_approve_seconds_per_case: 4      # Simulated officer time per case when bulk-approving AUTO_VERIFIED (AR3)
+  chase_no_insurance: 1      # 1 = open cases and chase vehicles with no insurance on record; 0 = list them only (see data profile)
+  llm_max_chars: 3500      # Characters of OCR markdown sent to the LLM per document (keeps within the token-per-minute limits)
+
+reminder_calendar:                    # when emails go out; the call_task row puts a case on the officer call list
+  - {workflow: dr10, profile: default, step: reminder_1, offset_days: 30, action: REMIND, channel: auto, active: 1}
+  - {workflow: dr10, profile: default, step: reminder_2, offset_days: 21, action: REMIND, channel: auto, active: 1}
+  - {workflow: dr10, profile: default, step: reminder_3, offset_days: 14, action: REMIND, channel: auto, active: 1}
+  - {workflow: dr10, profile: default, step: call_task, offset_days: 7, action: CALL_TASK, channel: call, active: 1}
+
+
+reason_catalog:                       # driver wording of each reason; hard reasons are the ones an officer may pick when sending a document back
+  - {code: VEHICLE_MISMATCH, severity: hard, driver_message: "The vehicle number on the document does not match your vehicle {veh}."}
+  - {code: EXPIRED, severity: hard, driver_message: "The insurance on this document has already expired."}
+  - {code: NOT_A_RENEWAL, severity: hard, driver_message: "This document does not extend your current cover (it ends on or before {expiry})."}
+  - {code: NOT_INSURANCE, severity: hard, driver_message: "The file you sent is not an insurance certificate or cover note."}
+  - {code: UNREADABLE, severity: hard, driver_message: "We could not read the document. Please send a clear, well-lit photo or the original PDF."}
+  - {code: ENCRYPTED_DOC, severity: hard, driver_message: "The PDF is password-protected. Please send an unlocked copy."}
+  - {code: MISSING_EXPIRY, severity: hard, driver_message: "The expiry date is missing or unclear on the document."}
+  - {code: MISSING_VEHICLE, severity: hard, driver_message: "The vehicle number is missing or unclear on the document."}
+  - {code: NO_PH_COVER, severity: hard, driver_message: "The document does not show cover for private-hire use."}
+  - {code: EXPIRING_SOON, severity: soft, driver_message: ""}
+  - {code: EXTRACTION_FAILED, severity: soft, driver_message: ""}
+  - {code: UNVERIFIED_EXTRACTION, severity: soft, driver_message: ""}
+
+templates:                            # emails only: no SMS. Placeholders: {token} {veh} {name} {expiry} {days_text} {reason_text} {start} {end} {until}
+  reminder_email:
+    subject: "[{token}] Insurance renewal for {veh}"
+    body: "Dear {name},\n\nYour private-hire insurance for vehicle {veh} {days_text} (expiry date: {expiry}).\n\nPlease reply to this email with a clear copy (PDF or photo) of your renewed certificate of insurance. Please keep the subject line unchanged so we can match your reply.\n\nIf you have already sent it, thank you, you can ignore this reminder.\n\nDriver Relations, ComfortDelGro"
+  overdue_email:
+    subject: "[{token}] URGENT: insurance expired for {veh}"
+    body: "Dear {name},\n\nOur records show the insurance for vehicle {veh} expired on {expiry}. You may not operate until valid insurance is in place.\n\nPlease reply to this email today with your current certificate of insurance (PDF or photo). Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  no_insurance_email:
+    subject: "[{token}] Insurance details needed for {veh}"
+    body: "Dear {name},\n\nWe have no insurance details on record for vehicle {veh}.\n\nPlease reply to this email with your certificate of insurance (PDF or photo). Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  resubmission_email:
+    subject: "[{token}] Please resubmit your insurance document for {veh}"
+    body: "Dear {name},\n\nThank you for your submission for vehicle {veh}. We could not accept it:\n\n{reason_text}\n\nPlease reply to this email with the correct document (PDF or photo). Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  followup_email:
+    subject: "[{token}] Reminder: insurance document still needed for {veh}"
+    body: "Dear {name},\n\nWe are still waiting for a valid insurance document for vehicle {veh} (expiry: {expiry}).\n\n{reason_text}\n\nPlease reply to this email with the document. Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  interim_email:
+    subject: "[{token}] Cover note received for {veh}"
+    body: "Dear {name},\n\nWe have received your cover note for vehicle {veh}. We have extended your validity until {until}. A cover note is valid for 30 days only.\n\nPlease send your official certificate of insurance before {until}. Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  encrypted_email:
+    subject: "[{token}] Your PDF is password-protected ({veh})"
+    body: "Dear {name},\n\nThe PDF you sent for vehicle {veh} is password-protected, so we cannot open it. Please send an unlocked copy, or a clear photo of the certificate.\n\nDriver Relations, ComfortDelGro"
+  ack_email:
+    subject: "[{token}] Insurance updated for {veh}"
+    body: "Dear {name},\n\nThank you. We have updated the insurance for vehicle {veh}: valid from {start} to {end}.\n\nNo further action is needed.\n\nDriver Relations, ComfortDelGro"

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+.data*/
+*.sqlite
+llm_usage.json
+**/misc/
+**/Data/
+PHC Insurance Update/src/cdg_common/
