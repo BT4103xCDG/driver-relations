@@ -17,10 +17,20 @@ TIMESTAMP_COLUMNS = ["VL_ENQUIRY_DT_LTA", "UPDATE_DT_FMS"]
 TEXT_COLUMNS = ["NRIC", "HOME_PHONE_N", "MOBILE1_N", "MOBILE2_N", "EMAIL"]
 
 
+def seed_source(activity_folder: Path) -> Path:
+    """CDG's report when it is present locally (Data/ is not committed), else the committed synthetic CSV."""
+    report = activity_folder / "Data" / "CDG_VL_Report_500.xlsx"
+    return report if report.is_file() else activity_folder / "mock_data" / "fms" / "vl_report.csv"
+
+
 def read_snapshot(path: Path) -> pd.DataFrame:
     """Read only. Source values and row order are retained, including intentional defects."""
-    frame = pd.read_excel(path, sheet_name="Report_Data", engine="openpyxl",
-                          dtype={column: "string" for column in TEXT_COLUMNS})
+    text = {column: "string" for column in TEXT_COLUMNS}
+    if Path(path).suffix.lower() == ".csv":
+        # Parse dates as read_excel does, so both sources seed identical column types.
+        frame = pd.read_csv(path, dtype=text, parse_dates=DATE_COLUMNS + TIMESTAMP_COLUMNS)
+    else:
+        frame = pd.read_excel(path, sheet_name="Report_Data", engine="openpyxl", dtype=text)
     required = set(DRIVER_COLUMNS + VERIFICATION_HISTORY_COLUMNS + PROCESSING_HISTORY_COLUMNS)
     missing = sorted(required - set(frame.columns))
     if missing:

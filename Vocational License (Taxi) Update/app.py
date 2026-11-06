@@ -49,11 +49,12 @@ with trace_page() as interaction:
     # Databricks App: work on local disk, back up to a Unity Catalog volume in the background.
     @st.cache_resource
     def volume_state(root, volume_dir):
+        from dr13.fms_input import seed_source
         from dr13.fms_setup import initialise_local_fms
         from dr13.volume_state import VolumeState
         state = VolumeState(root, volume_dir)
         state.outcome = state.restore_or_seed(lambda target: initialise_local_fms(
-            PROJECT_ROOT / "Vocational License (Taxi) Update" / "Data" / "CDG_VL_Report_500.xlsx", target))
+            seed_source(PROJECT_ROOT / "Vocational License (Taxi) Update"), target))
         return state.start()
 
     app_state = None
