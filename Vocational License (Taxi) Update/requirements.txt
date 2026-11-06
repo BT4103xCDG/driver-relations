@@ -1,0 +1,10 @@
+# Dependencies of the DR-13 Streamlit app. Run from the repo root:
+#   streamlit run "Vocational License (Taxi) Update/app.py"
+pandas>=2.2,<3
+openpyxl>=3.1,<4                 # reads Data/CDG_VL_Report_500.xlsx when seeding the simulated FMS
+pyarrow>=15
+streamlit>=1.51,<2
+altair>=5,<7                     # charts in the insights dashboard
+databricks-sdk>=0.60             # authenticated warehouse storage (no tokens embedded in code)
+beautifulsoup4>=4.12,<5          # OneMotoring / Traffic Police page parsers
+PyYAML>=6,<7                     # config.yml
