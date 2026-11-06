@@ -1,0 +1,155 @@
+# DR-10: PHC insurance update
+
+Automates the renewal of private-hire car (PHC) insurance records. It finds vehicles whose insurance is expiring, overdue or missing, reminds the drivers by email, reads the documents they send back, and prepares each case for an officer to approve. Only an officer approval can write to FMS.
+
+FMS and the mailbox are simulated. The OCR and the LLM are real.
+
+## What it does
+
+1. **Finds the cases.** It queries the FMS for vehicles expiring within 60 days, overdue, or with no insurance on record, and opens one case per vehicle.
+2. **Contacts the drivers.** Reminders go out by email. Drivers who cannot be emailed, and cases that are overdue or close to expiry with no document, go on an officer's call list. There is no SMS or automated calling.
+3. **Reads the documents.** OCR turns each document into markdown, and the LLM fills a JSON of fields from that markdown.
+4. **Runs five checks.**
+
+   | Check | Question |
+   |---|---|
+   | R1 | Can it be read as an insurance certificate or cover note? |
+   | R2 | Does the vehicle number match the case? |
+   | R3 | Is the insurance not expired? |
+   | R4 | Does it extend the cover FMS already holds? |
+   | R5 | Are the extracted values really written in the document? |
+
+5. **Routes the result.**
+
+   | Check result | Route | What happens next |
+   |---|---|---|
+   | Hard failure | `RESUBMISSION_REQUESTED` | The driver is emailed |
+   | Soft failure | `NEEDS_REVIEW` | An officer reviews it |
+   | All pass | `AUTO_VERIFIED` | It waits for officer approval, which can be done in bulk |
+
+6. **Officer review.** A Streamlit app shows the queue, each case's checks and an LLM summary of what failed, and a dashboard. Approving a case writes to the FMS and closes it.
+
+The details are in [how_it_works.md](docs/documentation/how_it_works.md).
+
+## Run it locally
+
+Run every command from the **repository root**.
+
+### 1. Install
+
+Use Python 3.10 to 3.12. The OCR library version the simulation needs is not available on 3.13.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r Common/requirements.txt \
+  -r "PHC Insurance Update/requirements.txt" \
+  -r "PHC Insurance Update/simulation/requirements.txt"
+```
+
+### 2. Choose a demo
+
+| | Pipeline demo | Simulation demo |
+|---|---|---|
+| Shows | The real pipeline on the nine test documents | Weeks of driver and officer email exchanges on generated documents |
+| Needs the test pack | Yes | No |
+| Needs a Databricks login | Yes, to read documents | No, a stand-in replaces the LLM |
+
+### Pipeline demo
+
+**Before you start:**
+
+- **Add the test pack.** It holds fictional documents but is git-ignored, so it does not come with a clone. Get `Mock PHC Insurance Test Pack` from a teammate and place it at `PHC Insurance Update/Data/Mock PHC Insurance Test Pack/`. Without it, `setup.py` stops with `FileNotFoundError`.
+- **Log in for the LLM.** Run `databricks auth login --host https://<your-workspace>`, and `export DATABRICKS_CONFIG_PROFILE=<profile>` if it is not your default profile. Without a login, documents that need the LLM go to `NEEDS_REVIEW` as `EXTRACTION_FAILED`. They are read again on the next daily run once the login works.
+
+**Run the steps** in two terminals, so you can watch the app change:
+
+```bash
+# Terminal 1: load the mock FMS, put the 9 documents in the mailbox, open the 74 cases
+.venv/bin/python "PHC Insurance Update/scripts/setup.py" --root .data --date 2026-10-25
+
+# Terminal 2: open the officer review app, and leave it running
+CDG_DATA_ROOT=.data CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "PHC Insurance Update/src/dr10/app/main.py"
+
+# Terminal 1: query FMS, send reminders, read and check the documents, route them
+.venv/bin/python "PHC Insurance Update/scripts/run_daily.py" --root .data --date 2026-10-25
+
+# Terminal 1: chase unanswered rejections, update the call list
+.venv/bin/python "PHC Insurance Update/scripts/run_weekly.py" --root .data --date 2026-11-02
+```
+
+| After | Refresh the browser and you see |
+|---|---|
+| Setup | The open cases and the call list. The 9 documents are still unread |
+| Daily run | The 9 documents routed, and the status counts in the sidebar changed |
+| Weekly run | Little change in the app, because this step mainly sends follow-up emails |
+
+Always pass `--root .data`. The scripts' default location is the folder *above* the repository.
+
+To start again, delete `.data`. To run all the steps in one command, as the schedule does, use `scripts/run_pipeline.py`.
+
+**Expected result:** the daily run should route the nine documents as 3 `AUTO_VERIFIED`, 1 `NEEDS_REVIEW` and 5 `RESUBMISSION_REQUESTED`. See [Known issues](#known-issues) for why `Income.png` can shift this to 3 / 0 / 6.
+
+### Simulation demo
+
+```bash
+# Start on day one, leaving the queue for you to work
+.venv/bin/python "PHC Insurance Update/scripts/run_scenario.py" --start 2026-10-25 --days 1 --seed 3 --no-officers
+
+# Open the officer app with the Emails page and next-day controls
+.venv/bin/python -m streamlit run "PHC Insurance Update/simulation/app/main.py"
+```
+
+In the sidebar, turn off **Simulated officers work the queue**, because it is on by default and clears the queue for you. Then press **Next day** and watch the counts change as drivers reply. Approve cases on the **Officer review** page, and open a driver's conversation on the **Emails** page.
+
+To measure the whole process instead of watching it, run all 28 days in one go and write the business-value report:
+
+```bash
+.venv/bin/python "PHC Insurance Update/scripts/run_scenario.py" --start 2026-10-25 --days 28 --seed 3
+.venv/bin/python "PHC Insurance Update/scripts/run_scenario.py" --baseline
+```
+
+Do not pass `--root .data` here. `--start` clears the DR-10 data under its root, and the default `.data_scenario` keeps your pipeline demo safe.
+
+The stand-in reads every document perfectly, so the simulation shows how the process behaves, not how accurate the reading is. Only the pipeline demo measures reading accuracy.
+
+### Tests
+
+Add the test pack first, because many tests depend on it.
+
+```bash
+.venv/bin/pip install pytest duckdb
+PYTHONPATH="Common:PHC Insurance Update/src" .venv/bin/python -m pytest Common/tests "PHC Insurance Update/tests"
+```
+
+With the pack on a fresh clone, 5 tests are expected to fail, for the reasons under [Known issues](#known-issues).
+
+## On Databricks
+
+The same functions run through the notebooks in [notebooks/](notebooks/). State moves to Delta tables and a Unity Catalog volume, and the LLM uses the workspace's own identity, so no key is needed. See [databricks.md](docs/how-to-run/databricks.md) for the full guide, and the [repository README](../README.md#on-databricks) for what deploying from this repository still needs.
+
+## Known issues
+
+- **`Income.png` depends on the OCR library versions.** On a clean Python 3.12 install, OCR misses the vehicle number on this scan, so it routes to `RESUBMISSION_REQUESTED` instead of `NEEDS_REVIEW`. Three tests fail for this reason: one in `test_pipeline.py` and two in `test_routing_pipeline.py`.
+- **Two OCR tests need a file git does not track.** `tests/data/phone_photo_1551x2017.jpg` is caught by the `**/Data/` ignore rule on case-insensitive filesystems such as macOS. Those tests fail on a fresh clone.
+- **Some documents describe the older folder layout.** They use a `Shared/` prefix, which you can drop, and they mention `tools/`, `resources/`, `databricks.yml` and `pytest.ini`, which are not in this repository.
+
+## Documents
+
+| Topic | Document |
+|---|---|
+| Start-to-end explanation | [how_it_works.md](docs/documentation/how_it_works.md) |
+| Components, data flow and safety design | [architecture.md](docs/documentation/architecture.md) |
+| Commands and troubleshooting | [runbook.md](docs/documentation/runbook.md) |
+| Scripts and notebooks compared | [how-to-run/README.md](docs/how-to-run/README.md) |
+| Testing on Databricks | [databricks.md](docs/how-to-run/databricks.md) |
+| The five checks, with examples | [validation_checks.md](docs/documentation/validation_checks.md) |
+| How OCR results are validated | [ocr_validation.md](docs/documentation/ocr_validation.md) |
+| LLM endpoint, prompts and budget | [llm_guide.md](docs/documentation/llm_guide.md) |
+| Changing settings in `config.yml` | [threshold_guide.md](docs/documentation/threshold_guide.md) |
+| Replacing the simulated FMS and mailbox | [adapter_swap_guide.md](docs/documentation/adapter_swap_guide.md) |
+| Assumptions and limits | [assumptions_and_limits.md](docs/documentation/assumptions_and_limits.md) |
+| Plan and ticket list | [DR10_PHC_Insurance_Plan.md](docs/plan/DR10_PHC_Insurance_Plan.md) |
+| Data requirements and profile | [data_requirements_dr10.md](docs/plan/data_requirements_dr10.md), [data_profile_vf_report.md](docs/plan/data_profile_vf_report.md) |
+| Simulation demo run-book | [demo_runbook.md](simulation/docs/demo_runbook.md) |
+| Simulation assumptions and limits | [simulation assumptions_and_limits.md](simulation/docs/assumptions_and_limits.md) |
+| Simulation check and confidence design | [design_checks_and_confidence.md](simulation/docs/design_checks_and_confidence.md) |
