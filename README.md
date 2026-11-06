@@ -10,8 +10,7 @@ Workflows that help CDG's Driver Relations team keep driver and vehicle records 
 ```
 Common/                            Shared platform used by both (cdg_common)
 PHC Insurance Update/              DR-10: code, notebooks, scripts, tests, docs, simulation
-Vocational License (Taxi) Update/  DR-13: Streamlit app, setup step, config, mock data
-src/dr13/                          DR-13: Python package used by the app
+Vocational License (Taxi) Update/  DR-13: Streamlit app, setup step, config, mock data, src/dr13 package
 ```
 
 ## Run locally
@@ -132,7 +131,7 @@ The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.p
 **DR-13 app**
 
 1. Create a Unity Catalog volume for the backups, and give the app's identity read and write access to it.
-2. Add an `app.yaml` and a `requirements.txt` at the repository root. The app needs the root as its source folder because it imports from `src/` and `Common/`. The `app.yaml` would look like this:
+2. Add an `app.yaml` and a `requirements.txt` at the repository root. The app needs the root as its source folder because it also imports from `Common/`. The `app.yaml` would look like this:
 
    ```yaml
    command: ["streamlit", "run", "Vocational License (Taxi) Update/app.py", "--server.port", "8000"]

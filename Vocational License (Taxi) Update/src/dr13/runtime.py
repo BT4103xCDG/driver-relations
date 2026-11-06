@@ -17,7 +17,7 @@ from cdg_common.env import on_databricks
 from cdg_common.storage import LocalTableStore, TableStore
 
 SINGAPORE = ZoneInfo('Asia/Singapore')
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 
 class SingaporeClock(Clock):

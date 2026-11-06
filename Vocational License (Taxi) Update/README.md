@@ -95,11 +95,11 @@ There is no `docs/` folder for DR-13 in this repository yet, so the code is the 
 | App screens | [app.py](app.py) |
 | Local setup step | [Setup Simulated FMS.py](Setup%20Simulated%20FMS.py) |
 | Settings | [config.yml](config.yml) |
-| Licence decision rules | [evaluation.py](../src/dr13/evaluation.py), [combined_evaluation.py](../src/dr13/combined_evaluation.py) |
-| Simulated portals and SMS | [mock_onemotoring.py](../src/dr13/mock_onemotoring.py), [mock_tpp.py](../src/dr13/mock_tpp.py), [mock_moobicast.py](../src/dr13/mock_moobicast.py) |
-| Reminders and follow-ups | [reminders.py](../src/dr13/reminders.py), [followups.py](../src/dr13/followups.py), [rechecks.py](../src/dr13/rechecks.py) |
-| Officer decisions and FMS updates | [officer_decisions.py](../src/dr13/officer_decisions.py), [approvals.py](../src/dr13/approvals.py), [fms_updates.py](../src/dr13/fms_updates.py) |
-| Databricks storage | [volume_state.py](../src/dr13/volume_state.py), [storage_access.py](../src/dr13/storage_access.py) |
+| Licence decision rules | [evaluation.py](src/dr13/evaluation.py), [combined_evaluation.py](src/dr13/combined_evaluation.py) |
+| Simulated portals and SMS | [mock_onemotoring.py](src/dr13/mock_onemotoring.py), [mock_tpp.py](src/dr13/mock_tpp.py), [mock_moobicast.py](src/dr13/mock_moobicast.py) |
+| Reminders and follow-ups | [reminders.py](src/dr13/reminders.py), [followups.py](src/dr13/followups.py), [rechecks.py](src/dr13/rechecks.py) |
+| Officer decisions and FMS updates | [officer_decisions.py](src/dr13/officer_decisions.py), [approvals.py](src/dr13/approvals.py), [fms_updates.py](src/dr13/fms_updates.py) |
+| Databricks storage | [volume_state.py](src/dr13/volume_state.py), [storage_access.py](src/dr13/storage_access.py) |
 | Shared platform | [Common/README.md](../Common/README.md) |
 
 The plan and data documents are not in this repository. They are in the original `Capstone_Project_Code` workspace, under `Shared/Vocational License (Taxi) Update/Plan/`: `DR13_Vocational_Licence_Plan.md`, `data_requirements_dr13.md`, `data_profile_drivers.md` and `output_schema_mapping.md`.

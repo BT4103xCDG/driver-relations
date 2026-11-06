@@ -43,7 +43,7 @@ def trace_page(path=None):
                 'database_requests':sum(not q['cached'] for q in trace.queries),
                 'status':status,'steps':trace.steps,'queries':trace.queries}
         _ACTIVE.reset(token)
-        target=Path(path or os.environ.get('DR13_TIMING_LOG',str(Path(__file__).resolve().parents[2]/'work'/'ui_performance.jsonl')))
+        target=Path(path or os.environ.get('DR13_TIMING_LOG',str(Path(__file__).resolve().parents[3]/'work'/'ui_performance.jsonl')))
         try:
             with _LOG_LOCK:
                 target.parent.mkdir(parents=True,exist_ok=True)

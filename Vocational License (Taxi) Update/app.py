@@ -12,7 +12,7 @@ import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Shared/Common locally; Common/ at the top of the driver-relations repo.
-sys.path[:0] = [str(PROJECT_ROOT / "src"), str(PROJECT_ROOT / "Shared" / "Common"), str(PROJECT_ROOT / "Common")]
+sys.path[:0] = [str(Path(__file__).resolve().parent / "src"), str(PROJECT_ROOT / "Shared" / "Common"), str(PROJECT_ROOT / "Common")]
 
 from dr13.activity_steps import prepare_fms_worklist, verify_worklist, renewal_requirements_table, evaluate_worklist, check_tpp_worklist, tpp_table, evaluate_combined_worklist, reminder_preview, send_simulated_reminders, simulated_message_history, persist_workflow_history, followup_plan, record_followup_outcome, outstanding_worklist, insights_data, officer_review_cases, saved_fms_record
 from dr13.officer_review_ui import render_officer_review

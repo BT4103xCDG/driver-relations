@@ -14,7 +14,7 @@ else:
 
 project_root = activity_folder.parent
 # Shared/Common locally; Common/ at the top of the driver-relations repo.
-sys.path[:0] = [str(project_root / "src"), str(project_root / "Shared" / "Common"), str(project_root / "Common")]
+sys.path[:0] = [str(activity_folder / "src"), str(project_root / "Shared" / "Common"), str(project_root / "Common")]
 from cdg_common.storage import LocalTableStore
 from dr13.fms_input import seed_source
 from dr13.fms_setup import initialise_local_fms, read_fms_report
