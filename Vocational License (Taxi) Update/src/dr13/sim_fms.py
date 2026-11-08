@@ -6,13 +6,13 @@ import pandas as pd
 from cdg_common.adapters import FmsVlClient
 from cdg_common.dates import parse_any
 from cdg_common.storage import TableStore
-from .fms_setup import DRIVERS_TABLE, LICENCES_TABLE, read_fms_report
+from .fms_setup import DRIVERS_TABLE, ENTITY_KEYS, LICENCES_TABLE, read_fms_report
 
 
 def normalise_entity(entity: str) -> str:
     value = entity.strip().upper()
-    if value not in {"COMFORT", "CITYCAB"}:
-        raise ValueError("Entity must be Comfort or CityCab; Prime is excluded from DR-13")
+    if value not in ENTITY_KEYS:
+        raise ValueError("Entity must be Comfort, CityCab or Real Drivers; Prime is excluded from DR-13")
     return value
 
 
@@ -30,7 +30,7 @@ class SimFmsVlClient(FmsVlClient):
     def list_drivers(self, entity: str | None = None) -> pd.DataFrame:
         report = read_fms_report(self.store)
         entities = report["Entity"].astype("string").str.strip().str.upper()
-        mask = entities.eq(normalise_entity(entity)) if entity is not None else entities.isin(["COMFORT", "CITYCAB"])
+        mask = entities.eq(normalise_entity(entity)) if entity is not None else entities.isin(list(ENTITY_KEYS))
         return report.loc[mask.fillna(False)].copy()
 
     def get_expiring_vl(self, entity: str, start: str, end: str) -> pd.DataFrame:

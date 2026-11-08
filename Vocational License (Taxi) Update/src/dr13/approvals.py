@@ -5,7 +5,11 @@ This module is not authentication or a OneMotoring/DL verification implementatio
 """
 from contextlib import contextmanager
 from datetime import datetime
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: fall back to msvcrt file locking
+    fcntl = None
+    import msvcrt
 import hashlib
 import json
 import os
@@ -19,7 +23,7 @@ from cdg_common.cases import CaseBook, StateMachine, EVENTS_TABLE
 from cdg_common.clock import Clock
 from cdg_common.storage import LocalTableStore
 from cdg_common.dates import parse_any
-from .fms_setup import LICENCES_TABLE, DRIVERS_TABLE
+from .fms_setup import ENTITY_KEYS, LICENCES_TABLE, DRIVERS_TABLE
 
 WORKFLOW = "dr13"
 MACHINE = StateMachine("PROPOSED", {
@@ -66,11 +70,20 @@ def local_write_lock(store):
         return
     store.root.parent.mkdir(parents=True, exist_ok=True)
     with (store.root.parent / "dr13-write.lock").open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+        if fcntl is not None:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+        else:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def atomic_write(store: LocalTableStore, table: str, frame: pd.DataFrame):
@@ -99,7 +112,7 @@ def propose_vl_update(store, driver_id: str, new_expiry: str, evidence_uri: str,
     with local_write_lock(store):
         driver = store.require(DRIVERS_TABLE)
         match = driver.loc[driver["driver_id"].eq(driver_id)]
-        if len(match) != 1 or str(match.iloc[0]["Entity"]).strip().upper() not in {"COMFORT", "CITYCAB"}:
+        if len(match) != 1 or str(match.iloc[0]["Entity"]).strip().upper() not in ENTITY_KEYS:
             raise ValueError("Driver is not an in-scope FMS record")
         current = licence_record(store, driver_id)
         old, new = iso_date(current["VL_Expiry_Date"]), iso_date(new_expiry)

@@ -8,3 +8,4 @@ altair>=5,<7                     # charts in the insights dashboard
 databricks-sdk>=0.60             # authenticated warehouse storage (no tokens embedded in code)
 beautifulsoup4>=4.12,<5          # OneMotoring / Traffic Police page parsers
 PyYAML>=6,<7                     # config.yml
+playwright>=1.49,<2              # live OneMotoring check (local only); then: python -m playwright install chromium

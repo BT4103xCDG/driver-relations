@@ -14,6 +14,7 @@ from .activity_steps import (prepare_fms_worklist, verify_worklist, check_tpp_wo
 from .portal_parser import parse_onemotoring_response
 from .tpp_parser import parse_tpp_response
 from .runtime import local_table_store, audit_now_iso
+from .fms_setup import ENTITIES
 from .performance import traced_call
 persist_workflow_history = traced_call("save verification observations", persist_workflow_history)
 
@@ -33,7 +34,7 @@ def source_signature(worklist):
 def run_workflow(project_root: Path, data_root: Path, day: date, days: int, entities, config):
     """Retrieve, parse, evaluate and save once. No messages or FMS updates are sent."""
     # Prepare both entities and all supported windows once; UI filters are local.
-    days, entities = max(60,days), ['Comfort','CityCab']
+    days, entities = max(60,days), list(ENTITIES)
     records, worklist, _ = prepare_fms_worklist(project_root,day,days,entities,data_root=data_root)
     om = verify_worklist(worklist,day,scenario_database=data_root/'analytics'/'demo_scenarios.sqlite3')
     tp = check_tpp_worklist(worklist,day)
@@ -74,7 +75,7 @@ def run_workflow(project_root: Path, data_root: Path, day: date, days: int, enti
 
 def load_prepared(data_root, day, days, entities):
     frame = local_table_store(data_root).read(RESULTS_TABLE,pd.DataFrame(columns=COLUMNS))
-    rows = frame.loc[frame['scope_key']==scope_key(day,max(60,days),['Comfort','CityCab'])]
+    rows = frame.loc[frame['scope_key']==scope_key(day,max(60,days),list(ENTITIES))]
     if rows.empty:
         return None
     if len(rows)!=1:
@@ -86,8 +87,8 @@ def load_prepared(data_root, day, days, entities):
 
 def ensure_prepared(project_root, data_root, day, config, *, force=False):
     """Automatically prepare missing/stale results, never resend or approve."""
-    prepared = load_prepared(data_root,day,60,['Comfort','CityCab'])
-    _, current, _ = prepare_fms_worklist(project_root,day,60,['Comfort','CityCab'],data_root=data_root)
+    prepared = load_prepared(data_root,day,60,list(ENTITIES))
+    _, current, _ = prepare_fms_worklist(project_root,day,60,list(ENTITIES),data_root=data_root)
     from .approvals import fingerprint
     # Drivers who leave the window after approval can simply disappear from the
     # displayed batch. Do not rerun a bulk save just to remove completed cases.
@@ -95,8 +96,8 @@ def ensure_prepared(project_root, data_root, day, config, *, force=False):
         prepared['fingerprints'].get(row['driver_id']) != fingerprint(row)
         for row in current.to_dict('records'))
     if force or prepared is None or stale:
-        run_workflow(project_root,data_root,day,60,['Comfort','CityCab'],config)
-        prepared = load_prepared(data_root,day,60,['Comfort','CityCab'])
+        run_workflow(project_root,data_root,day,60,list(ENTITIES),config)
+        prepared = load_prepared(data_root,day,60,list(ENTITIES))
         if prepared is None:
             raise RuntimeError('Prepared verification results were not saved; refresh to retry')
     return prepared

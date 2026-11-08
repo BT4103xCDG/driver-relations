@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 from cdg_common.dates import parse_any
 from .case_history import read_history
+from .fms_setup import ENTITIES
 from .followup_history import read_followup_history
 from .mock_moobicast import MockMoobicastGateway
 from .rechecks import pending_rechecks
@@ -16,7 +17,7 @@ COLUMNS = ['Case ID', 'driver_id', 'Driver', 'Entity', 'Cycle expiry', 'Latest r
 
 
 def outstanding_cases(data_root: Path, records: pd.DataFrame, run_date: date,
-                       days_ahead: int = 7, entities=('Comfort', 'CityCab')) -> pd.DataFrame:
+                       days_ahead: int = 7, entities=ENTITIES) -> pd.DataFrame:
     """View only: no FMS writes, automatic closure or automatic portal rechecks.
 
     A saved case is a driver + old FMS expiry cycle. If FMS changes, keep the case

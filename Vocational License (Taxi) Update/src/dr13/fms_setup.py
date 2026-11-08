@@ -13,6 +13,10 @@ SNAPSHOT_TABLE = "cdg_sim.fms_vl.report_snapshot"
 DRIVERS_TABLE = "cdg_sim.fms_vl.drivers"
 LICENCES_TABLE = "cdg_sim.fms_vl.vl_licences"
 TABLES = (SNAPSHOT_TABLE, DRIVERS_TABLE, LICENCES_TABLE)
+# "Real Drivers" is a demo group whose portal results are always "due for renewal".
+REAL_DRIVERS_ENTITY = "Real Drivers"
+ENTITIES = ("Comfort", "CityCab", REAL_DRIVERS_ENTITY)
+ENTITY_KEYS = frozenset(e.upper() for e in ENTITIES)
 
 
 @dataclass(frozen=True)

@@ -5,6 +5,7 @@ from pathlib import Path
 import pandas as pd
 from cdg_common.config import Config
 from .clients import create_fms_client
+from .fms_setup import ENTITIES
 from .evaluation import evaluate_vl
 from .portal_parser import parse_onemotoring_response
 from . import portal_workflow
@@ -13,7 +14,7 @@ from cdg_common.dates import parse_any
 
 
 def prepare_fms_worklist(project_root: Path, run_date: date, days_ahead: int = 7,
-                         entities=("Comfort", "CityCab"), *, data_root: Path | None = None):
+                         entities=ENTITIES, *, data_root: Path | None = None):
     """Read FMS, select inclusive expiry window, sort and isolate missing dates."""
     if days_ahead < 0 or not entities:
         raise ValueError("Choose at least one entity and a non-negative expiry window.")
@@ -38,7 +39,7 @@ def prepare_fms_worklist(project_root: Path, run_date: date, days_ahead: int = 7
 
 
 def retrieve_worklist(project_root: Path, run_date: date, days_ahead: int = 7,
-                      entities=("Comfort", "CityCab")) -> pd.DataFrame:
+                      entities=ENTITIES) -> pd.DataFrame:
     return prepare_fms_worklist(project_root, run_date, days_ahead, entities)[1]
 
 
@@ -286,12 +287,12 @@ def record_followup_outcome(database: Path, worklist: pd.DataFrame, combined: pd
 
 
 def outstanding_worklist(data_root: Path, records: pd.DataFrame, run_date: date,
-                          days_ahead: int = 7, entities=('Comfort', 'CityCab')) -> pd.DataFrame:
+                          days_ahead: int = 7, entities=ENTITIES) -> pd.DataFrame:
     from .outstanding import outstanding_cases
     return outstanding_cases(data_root, records, run_date, days_ahead, entities)
 
 
-def insights_data(data_root: Path, entities=('Comfort', 'CityCab')) -> dict:
+def insights_data(data_root: Path, entities=ENTITIES) -> dict:
     from .insights import dashboard_data
     return dashboard_data(data_root, entities)
 

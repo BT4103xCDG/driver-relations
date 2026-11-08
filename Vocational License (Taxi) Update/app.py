@@ -97,7 +97,7 @@ with trace_page() as interaction:
             st.caption("CDG_RUN_DATE / project configuration. Audit timestamps still use actual Singapore time.")
         else:
             st.write(f"Today in Singapore: **{today:%d %b %Y}**")
-        entity = st.selectbox("Entity", ["All entities", "Comfort", "CityCab"], key="worklist_entity")
+        entity = st.selectbox("Entity", ["All entities", "Comfort", "CityCab", "Real Drivers"], key="worklist_entity")
         window = st.selectbox("Expiring within", [7, 14, 30, 60], format_func=lambda n: f"Next {n} days", key="worklist_window")
         if st.button("Refresh worklist", key="refresh_worklist"):
             st.session_state.pop("onemotoring_batch", None)
@@ -109,7 +109,7 @@ with trace_page() as interaction:
                 backend_for_root().clear_read_cache()
 
     end_date = today + timedelta(days=window)
-    entities = ["Comfort", "CityCab"] if entity == "All entities" else [entity]
+    entities = ["Comfort", "CityCab", "Real Drivers"] if entity == "All entities" else [entity]
     # Optional local root override is useful for isolated app tests; default is the project's existing data.
     data_root = runtime.root
     scenario_database = data_root / "analytics" / "demo_scenarios.sqlite3"
@@ -236,6 +236,11 @@ with trace_page() as interaction:
             st.write("**Demo scenarios:** Renewed (later expiry than FMS, not due), due for renewal (same expiry as FMS, requirements outstanding), "
                      "or not eligible (same expiry as FMS). Scenarios are assigned for demonstration, not inferred from driver records. "
                      "Existing FMS LTA fields are not used as new responses. Evaluations below use these simulated responses.")
+            # A visible browser only makes sense on a local machine, not in the Databricks App.
+            if not os.environ.get("DR13_STATE_VOLUME"):
+                from dr13.live_onemotoring_ui import render_live_onemotoring
+                with st.container(border=True):
+                    render_live_onemotoring(worklist, data_root)
             if worklist.empty:
                 st.info("No drivers to process for this worklist.")
                 st.session_state.pop("onemotoring_batch", None)

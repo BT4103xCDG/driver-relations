@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pandas as pd
 from .case_history import read_history
+from .fms_setup import ENTITIES
 from .followup_history import read_followup_history
 from .mock_moobicast import MockMoobicastGateway
 
@@ -14,7 +15,7 @@ def counts(frame, column, label='Count'):
     return frame.groupby(column,dropna=False).size().reset_index(name=label)
 
 
-def dashboard_data(data_root: Path, entities=('Comfort','CityCab')) -> dict:
+def dashboard_data(data_root: Path, entities=ENTITIES) -> dict:
     cases, events = read_history(data_root/'analytics'/'case_history.sqlite3')
     empty = {'cases':pd.DataFrame(), 'drivers':pd.DataFrame(), 'observations':pd.DataFrame(),
              'sms':pd.DataFrame(), 'followups':pd.DataFrame(), 'exceptions':pd.DataFrame(columns=['Flag','Cases'])}

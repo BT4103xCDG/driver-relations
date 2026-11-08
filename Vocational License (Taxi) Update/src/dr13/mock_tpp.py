@@ -7,6 +7,7 @@ from html import escape
 from cdg_common.adapters import TrafficPoliceClient
 from cdg_common.dates import parse_any
 from cdg_common.nric import normalize
+from .fms_setup import REAL_DRIVERS_ENTITY
 
 LIFETIME_TEXT = "Lifetime unless revoked, suspended or disqualified"
 
@@ -21,6 +22,8 @@ class TppFixture:
 
 
 def scenario_for_driver(driver: dict) -> str:
+    if str(driver.get("Entity") or "").strip().upper() == REAL_DRIVERS_ENTITY.upper():
+        return "valid"  # Demo group: a valid QDL so the renewal flow is not blocked.
     value = hashlib.sha256(f"dr13-tpp-v1|{driver['driver_id']}".encode()).digest()[0]
     return ("valid", "valid", "valid", "suspended", "revoked", "no_record")[value % 6]
 

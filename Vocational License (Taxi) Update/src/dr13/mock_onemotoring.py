@@ -7,6 +7,7 @@ from html import escape
 from cdg_common.adapters import OneMotoringClient
 from cdg_common.dates import add_months, parse_any
 from cdg_common.nric import normalize
+from .fms_setup import REAL_DRIVERS_ENTITY
 
 
 RENEWAL_CHECKS = ("Medical Check", "Assessment of Fitness to Drive", "MediSave", "Refresher Course")
@@ -76,6 +77,8 @@ def pending_demo_fixture(fms_record: dict) -> PortalFixture:
 
 def scenario_for_driver(fms_record: dict) -> str:
     """Stable demo assignment, independent of saved FMS LTA/status fields and filter order."""
+    if str(fms_record.get("Entity") or "").strip().upper() == REAL_DRIVERS_ENTITY.upper():
+        return "pending_renewal"  # Demo group: always shown as due for renewal.
     driver_id = fms_record.get("driver_id")
     if not driver_id:
         return "renewed"  # Preserve the standalone one-driver demonstration default.
