@@ -61,23 +61,20 @@ CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "Vocational License (T
 
 "Real Drivers" is a third entity for demonstrating renewals with drivers you supply. Their details are **not in the repository**: they come from a file you get privately and keep on your own computer.
 
-**1. Get the file.** Ask the team for `real_drivers.csv` and save it as `Vocational License (Taxi) Update/Data/real_drivers.csv`. `Data/` is git-ignored, so it cannot be committed by accident. To make your own, use these columns:
+**1. Get the file.** Ask the team for `real_drivers.csv` and save it as `Vocational License (Taxi) Update/Data/real_drivers.csv`. `Data/` is git-ignored, so it cannot be committed by accident. To make your own, use exactly these three columns, with this header row:
 
-| Column | Required | What to put |
-|---|---|---|
-| `Name` | Yes | The driver's name |
-| `NRIC` | Yes | NRIC/FIN. It must pass the checksum and must not repeat another driver |
-| `DOB` | Yes | Date of birth, as `YYYY-MM-DD` or `DD/MM/YYYY` |
-| `Driver_Type` | No | `HIRER` (default) or `RELIEF` |
-| `VL_Expiry_Date` | No | FMS licence expiry as `YYYY-MM-DD`. Leave it out to have it set for you (see below) |
-| `MOBILE1_N`, `EMAIL` | No | Contact details. A placeholder mobile number is used if blank |
+| Column | What to put |
+|---|---|
+| `Name` | The driver's name |
+| `NRIC` | NRIC/FIN. It must pass the checksum and must not repeat another driver |
+| `Date of Birth` | `DD/MM/YYYY`, for example `06/04/1963` or `6/4/1963` |
 
 ```csv
-Name,NRIC,DOB,Driver_Type
-TAN AH KOW,S1234567D,1970-05-20,HIRER
+Name,NRIC,Date of Birth
+TAN AH KOW,S1234567D,20/05/1970
 ```
 
-**2. Build the simulated FMS.** Setup adds the drivers as the `Real Drivers` entity and fills in every other FMS field. Unless you gave `VL_Expiry_Date`, their licence expiries are spread one per day starting 3 days after the run date (`CDG_RUN_DATE`, or today). So the first five always fall in the "Next 7 days" view and up to 28 in "Next 30 days".
+**2. Build the simulated FMS.** Setup adds the drivers as the `Real Drivers` entity and fills in every other FMS field: each is an active hirer on daily rental with a valid TDVL and a placeholder mobile number. Their licence expiries are spread one per day starting 3 days after the run date (`CDG_RUN_DATE`, or today). So the first five always fall in the "Next 7 days" view and up to 28 in "Next 30 days".
 
 ```bash
 .venv/bin/python "Vocational License (Taxi) Update/Setup Simulated FMS.py"
@@ -85,7 +82,7 @@ TAN AH KOW,S1234567D,1970-05-20,HIRER
 
 Setup never changes tables that already exist. To pick up a new or changed file, or to move the expiry dates up to a new run date, delete `work/simulated_fms/` and run setup again. This clears saved cases, approvals and SMS.
 
-Setup stops with a message naming the row if a driver's NRIC fails the checksum, a DOB cannot be read, or an NRIC repeats.
+Setup stops with a message if the columns are not exactly `Name`, `NRIC`, `Date of Birth`, or, naming the row, if an NRIC fails the checksum, a date of birth cannot be read, or an NRIC repeats.
 
 **How the app treats Real Drivers:** the simulated OneMotoring check always says they are due for renewal, and the simulated Traffic Police check always gives a valid driving licence, so the renewal flow is not blocked. Without the file, the app has no Real Drivers and works as before.
 
