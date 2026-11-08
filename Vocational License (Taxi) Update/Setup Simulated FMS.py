@@ -18,6 +18,7 @@ sys.path[:0] = [str(activity_folder / "src"), str(project_root / "Shared" / "Com
 from cdg_common.storage import LocalTableStore
 from dr13.fms_input import seed_source
 from dr13.fms_setup import initialise_local_fms, read_fms_report
+from dr13.real_drivers import real_drivers_path
 
 # COMMAND ----------
 # Data/CDG_VL_Report_500.xlsx when present, otherwise the synthetic mock_data/fms/vl_report.csv.
@@ -26,8 +27,13 @@ print(f"Seeding from: {source_file.relative_to(project_root)}")
 from dr13.runtime import build_runtime
 runtime = build_runtime(project_root)
 data_root = runtime.root
-result = initialise_local_fms(source_file, data_root)
-print("Created local fake FMS tables." if result.created else "Using existing fake FMS tables; no data was reset.")
+# Optional, git-ignored Data/real_drivers.csv: added as the "Real Drivers" entity.
+real_drivers_file = real_drivers_path(activity_folder)
+if real_drivers_file.is_file():
+    print(f"Adding Real Drivers from: {real_drivers_file.relative_to(project_root)} (licence expiries from {runtime.run_date:%d %b %Y})")
+result = initialise_local_fms(source_file, data_root, real_drivers=real_drivers_file, run_date=runtime.run_date)
+print("Created local fake FMS tables." if result.created else "Using existing fake FMS tables; no data was reset."
+      + (" Delete work/simulated_fms to pick up Real Drivers changes." if real_drivers_file.is_file() else ""))
 for table_name, count in result.row_counts.items():
     print(f"{table_name}: {count} records")
 print(f"\nStored locally under: {data_root / 'tables' / 'cdg_sim' / 'fms_vl'}")

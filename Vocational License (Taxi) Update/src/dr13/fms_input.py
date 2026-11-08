@@ -23,12 +23,17 @@ def seed_source(activity_folder: Path) -> Path:
     return report if report.is_file() else activity_folder / "mock_data" / "fms" / "vl_report.csv"
 
 
+def read_snapshot_csv(source) -> pd.DataFrame:
+    """Parse dates as read_excel does, so CSV and Excel sources seed identical column types."""
+    return pd.read_csv(source, dtype={column: "string" for column in TEXT_COLUMNS},
+                       parse_dates=DATE_COLUMNS + TIMESTAMP_COLUMNS)
+
+
 def read_snapshot(path: Path) -> pd.DataFrame:
     """Read only. Source values and row order are retained, including intentional defects."""
     text = {column: "string" for column in TEXT_COLUMNS}
     if Path(path).suffix.lower() == ".csv":
-        # Parse dates as read_excel does, so both sources seed identical column types.
-        frame = pd.read_csv(path, dtype=text, parse_dates=DATE_COLUMNS + TIMESTAMP_COLUMNS)
+        frame = read_snapshot_csv(path)
     else:
         frame = pd.read_excel(path, sheet_name="Report_Data", engine="openpyxl", dtype=text)
     required = set(DRIVER_COLUMNS + VERIFICATION_HISTORY_COLUMNS + PROCESSING_HISTORY_COLUMNS)

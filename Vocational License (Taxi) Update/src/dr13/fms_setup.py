@@ -1,5 +1,6 @@
 """DL-3: seed local fake FMS tables once, without resetting existing records."""
 from dataclasses import dataclass
+from datetime import date
 import hashlib
 from pathlib import Path
 
@@ -62,8 +63,12 @@ def read_fms_report(store: TableStore) -> pd.DataFrame:
     return joined.loc[:, baseline.columns].copy()
 
 
-def initialise_local_fms(source: Path, data_root: Path) -> SetupResult:
-    """Create all three tables only when none exists. Never reset existing data."""
+def initialise_local_fms(source: Path, data_root: Path, *, real_drivers: Path | None = None,
+                         run_date: date | None = None) -> SetupResult:
+    """Create all three tables only when none exists. Never reset existing data.
+
+    real_drivers: optional git-ignored file merged in with dates relative to run_date.
+    """
     from .runtime import local_table_store
     store = local_table_store(data_root)
     existing = [name for name in TABLES if store.exists(name)]
@@ -72,7 +77,13 @@ def initialise_local_fms(source: Path, data_root: Path) -> SetupResult:
             raise RuntimeError("Incomplete local FMS setup found; inspect it before retrying. No existing tables were changed.")
         read_fms_report(store)
         return SetupResult(False, {name: len(store.require(name)) for name in TABLES})
-    tables = build_seed_tables(read_snapshot(source))
+    snapshot = read_snapshot(source)
+    if real_drivers is not None:
+        from .real_drivers import add_real_drivers
+        if run_date is None:
+            raise ValueError("A run date is needed to date the Real Drivers' licences")
+        snapshot = add_real_drivers(snapshot, real_drivers, run_date)
+    tables = build_seed_tables(snapshot)
     for name, frame in tables.items():
         store.write(name, frame)
     pd.testing.assert_frame_equal(read_fms_report(store), tables[SNAPSHOT_TABLE])

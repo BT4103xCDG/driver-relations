@@ -51,10 +51,12 @@ with trace_page() as interaction:
     def volume_state(root, volume_dir):
         from dr13.fms_input import seed_source
         from dr13.fms_setup import initialise_local_fms
+        from dr13.real_drivers import real_drivers_path
         from dr13.volume_state import VolumeState
         state = VolumeState(root, volume_dir)
+        activity = PROJECT_ROOT / "Vocational License (Taxi) Update"
         state.outcome = state.restore_or_seed(lambda target: initialise_local_fms(
-            seed_source(PROJECT_ROOT / "Vocational License (Taxi) Update"), target))
+            seed_source(activity), target, real_drivers=real_drivers_path(activity), run_date=today))
         return state.start()
 
     app_state = None

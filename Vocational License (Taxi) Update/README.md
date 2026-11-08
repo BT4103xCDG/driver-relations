@@ -44,7 +44,7 @@ python3.12 -m venv .venv
 # Optional, only for the live OneMotoring check: the browser it drives
 .venv/bin/python -m playwright install chromium
 
-# 2. Create the simulated FMS (500 synthetic drivers, plus any Real Drivers you added)
+# 2. Create the simulated FMS (500 synthetic drivers, plus Real Drivers if Data/real_drivers.csv exists)
 .venv/bin/python "Vocational License (Taxi) Update/Setup Simulated FMS.py"
 
 # 3. Start the app
@@ -59,38 +59,35 @@ CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "Vocational License (T
 
 ## Real Drivers (demo)
 
-"Real Drivers" is a third entity for demonstrating renewals with drivers you supply. Their details are **not in the repository** and must not be committed. Add them on your own computer only.
+"Real Drivers" is a third entity for demonstrating renewals with drivers you supply. Their details are **not in the repository**: they come from a file you get privately and keep on your own computer.
 
-**Where to add them:** append one row per driver to the end of [mock_data/fms/vl_report.csv](mock_data/fms/vl_report.csv), after the 500 synthetic rows. Each row needs all 23 columns of that file:
+**1. Get the file.** Ask the team for `real_drivers.csv` and save it as `Vocational License (Taxi) Update/Data/real_drivers.csv`. `Data/` is git-ignored, so it cannot be committed by accident. To make your own, use these columns:
 
-| Column | What to put |
-|---|---|
-| `Entity` | `Real Drivers`, exactly |
-| `NRIC` | The driver's NRIC/FIN. It must pass the checksum, and must not repeat another row |
-| `Name` | The driver's name |
-| `DOB` | Date of birth as `YYYY-MM-DD`. The live check needs it |
-| `VL_Expiry_Date` | FMS licence expiry as `YYYY-MM-DD`. Pick a date inside the app's expiry window (next 7, 14, 30 or 60 days from the run date) or the driver will not appear in the worklist |
-| `VL_Expiry_Date_LTA` | The same date as `VL_Expiry_Date` |
-| `VL_ISSUE_D` | Issue date, for example 3 years before the expiry |
-| `Driver_Type`, `RENTAL_TYPE_C` | `HIRER` and `DAILY`, or `RELIEF` and `RELIEF_SHIFT` |
-| `Status` | `ACTIVE` |
-| `AGE` | Age on the snapshot date |
-| `MOBILE1_N` | A mobile number. Leaving every contact field blank flags the driver as missing contact details |
-| `VL_TYPE_LTA`, `VL_STATUS_LTA`, `UPDATE_STATUS_FMS`, `VLCHECK_STATUS` | `TDVL`, `VALID`, `NOT_REQUIRED` and `MATCHED` |
-| Everything else | Leave blank |
+| Column | Required | What to put |
+|---|---|---|
+| `Name` | Yes | The driver's name |
+| `NRIC` | Yes | NRIC/FIN. It must pass the checksum and must not repeat another driver |
+| `DOB` | Yes | Date of birth, as `YYYY-MM-DD` or `DD/MM/YYYY` |
+| `Driver_Type` | No | `HIRER` (default) or `RELIEF` |
+| `VL_Expiry_Date` | No | FMS licence expiry as `YYYY-MM-DD`. Leave it out to have it set for you (see below) |
+| `MOBILE1_N`, `EMAIL` | No | Contact details. A placeholder mobile number is used if blank |
 
-Copy an existing `MATCHED` row as a template if that is easier.
+```csv
+Name,NRIC,DOB,Driver_Type
+TAN AH KOW,S1234567D,1970-05-20,HIRER
+```
 
-**Then rebuild the simulated FMS**, because setup never changes tables that already exist. This clears saved cases, approvals and SMS:
+**2. Build the simulated FMS.** Setup adds the drivers as the `Real Drivers` entity and fills in every other FMS field. Unless you gave `VL_Expiry_Date`, their licence expiries are spread one per day starting 3 days after the run date (`CDG_RUN_DATE`, or today). So the first five always fall in the "Next 7 days" view and up to 28 in "Next 30 days".
 
 ```bash
-rm -rf work/simulated_fms
 .venv/bin/python "Vocational License (Taxi) Update/Setup Simulated FMS.py"
 ```
 
-**Keep them out of git:** after adding them, `vl_report.csv` shows as modified. Do not commit or push that change. If you need to commit something else, stage files by name rather than with `git add -A`.
+Setup never changes tables that already exist. To pick up a new or changed file, or to move the expiry dates up to a new run date, delete `work/simulated_fms/` and run setup again. This clears saved cases, approvals and SMS.
 
-**How the app treats Real Drivers:** the simulated OneMotoring check always says they are due for renewal, and the simulated Traffic Police check always gives a valid driving licence, so the renewal flow is not blocked. Everything else works as for other drivers.
+Setup stops with a message naming the row if a driver's NRIC fails the checksum, a DOB cannot be read, or an NRIC repeats.
+
+**How the app treats Real Drivers:** the simulated OneMotoring check always says they are due for renewal, and the simulated Traffic Police check always gives a valid driving licence, so the renewal flow is not blocked. Without the file, the app has no Real Drivers and works as before.
 
 ## Live OneMotoring check
 
@@ -151,7 +148,7 @@ There is no `docs/` folder for DR-13 in this repository yet, so the code is the 
 | Licence decision rules | [evaluation.py](src/dr13/evaluation.py), [combined_evaluation.py](src/dr13/combined_evaluation.py) |
 | Simulated portals and SMS | [mock_onemotoring.py](src/dr13/mock_onemotoring.py), [mock_tpp.py](src/dr13/mock_tpp.py), [mock_moobicast.py](src/dr13/mock_moobicast.py) |
 | Live OneMotoring check | [live_onemotoring.py](src/dr13/live_onemotoring.py) (browser session), [live_onemotoring_ui.py](src/dr13/live_onemotoring_ui.py) (app panel) |
-| Entities, including Real Drivers | [fms_setup.py](src/dr13/fms_setup.py) |
+| Entities, including Real Drivers | [fms_setup.py](src/dr13/fms_setup.py), [real_drivers.py](src/dr13/real_drivers.py) |
 | Reminders and follow-ups | [reminders.py](src/dr13/reminders.py), [followups.py](src/dr13/followups.py), [rechecks.py](src/dr13/rechecks.py) |
 | Officer decisions and FMS updates | [officer_decisions.py](src/dr13/officer_decisions.py), [approvals.py](src/dr13/approvals.py), [fms_updates.py](src/dr13/fms_updates.py) |
 | Databricks storage | [volume_state.py](src/dr13/volume_state.py), [storage_access.py](src/dr13/storage_access.py) |
