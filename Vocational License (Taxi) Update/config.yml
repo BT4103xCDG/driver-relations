@@ -1,0 +1,61 @@
+# DR-13 configuration seeds, loaded by the team's cdg_common.config.Config.
+# Business assumptions from DR13_Vocational_Licence_Plan.md, R4 and R7.
+# These settings do not themselves send reminders, create tasks or update FMS.
+
+dr13:
+  timezone: Asia/Singapore
+  # Optional YYYY-MM-DD simulation date; CDG_RUN_DATE overrides it.
+  run_date: null
+  # User-defined PoC assumption: accept either Class 3 or Class 3A.
+  accepted_dl_classes: ["3", "3A"]
+  reminder_profile: default
+  # The shared calendar uses fixed offset_days. 60 days approximates two months;
+  # it is NOT exact calendar-month arithmetic. Confirm this choice with CDG.
+  month_offset_policy: fixed_days_provisional
+
+# Prefix keys because ref.thresholds is shared across DR-10 and DR-13.
+thresholds:
+  dr13_medical_age: 65
+  dr13_medical_interval_years: 3
+  dr13_exit_age: 75
+
+# Offsets are days BEFORE licence expiry, distinct from the FMS selection window.
+# CALL, CONTACT_RELIEF_NOK and RECOVERY are future officer tasks, not automatic actions.
+# Only the plan's default profile is encoded in this first increment. The
+# alternative 1 month / 3 weeks / 2 weeks profile remains to be confirmed.
+reminder_calendar:
+  - workflow: dr13
+    profile: default
+    step: SMS_BULK_1
+    offset_days: 60
+    action: SEND_BULK_SMS
+    channel: SMS
+    active: 1
+  - workflow: dr13
+    profile: default
+    step: CALL
+    offset_days: 14
+    action: CREATE_CALL_TASK
+    channel: OFFICER
+    active: 1
+  - workflow: dr13
+    profile: default
+    step: CONTACT_RELIEF_NOK
+    offset_days: 7
+    action: CREATE_RELIEF_NOK_CONTACT_TASK
+    channel: OFFICER
+    active: 1
+  - workflow: dr13
+    profile: default
+    step: RECOVERY
+    offset_days: 1
+    action: CREATE_RECOVERY_REVIEW_TASK
+    channel: OFFICER
+    active: 1
+
+# Storage convention shared with DR-10; the app remains separate.
+# Existing local FMS and history files stay in place; no automatic migration.
+storage:
+  local_data_dir: work/simulated_fms
+databricks:
+  local_data_dir: /tmp/cdg_dr13

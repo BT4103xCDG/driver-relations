@@ -8,3 +8,5 @@ llm_usage.json
 **/misc/
 **/Data/
 PHC Insurance Update/src/cdg_common/
+# Live OneMotoring results hold real licence data
+**/onemotoring_live/
