@@ -28,6 +28,38 @@ from dr10.paths import CONFIG_FILE                                           # n
 
 ICON = {"PASS": "✅", "FAIL": "❌", "SKIPPED": "➖"}
 
+
+def _day(iso) -> str:
+    try:
+        return pd.Timestamp(iso).strftime("%d %b %Y")
+    except (TypeError, ValueError):
+        return str(iso)
+
+
+def approved_message(result: dict) -> str:
+    """The approve action's result, as a sentence for the officer."""
+    text = "Approved.  \n"
+    period = f"{_day(result['start'])} to {_day(result['end'])}"
+    if result["interim"]:
+        text += (f"FMS updated with the cover note for {result['case_id']}, valid {period}. "
+                "The case stays open until the driver sends the certificate of insurance.")
+    else:
+        text += f"FMS updated for {result['case_id']}: insured {period}. The case is closed."
+    text += (" The driver was emailed a confirmation." if result["notified"].get("email")
+             else " The driver has no email on record, so no confirmation was sent: call them if needed.")
+    if result["corrections"]:
+        text += f" {result['corrections']} edited field(s) saved as corrections."
+    return text
+
+
+def routed_message(counts: dict) -> str:
+    """route_pending's counts, as a sentence."""
+    if not counts.get("routed"):
+        return "No document was waiting to be checked."
+    parts = [f"{counts[key]} {label}" for key, label in (("AUTO_VERIFIED", "auto verified"), ("NEEDS_REVIEW", "need review"),
+             ("RESUBMISSION_REQUESTED", "sent back to the driver"), ("UNMATCHED", "still unmatched")) if counts.get(key)]
+    return f"{counts['routed']} document(s) checked: " + ", ".join(parts) + "."
+
 CFG = Config.load(extra_dirs=[CONFIG_FILE])                                  # the app section of config.yml: title, layout, default officer, defaults
 st.set_page_config(page_title=CFG.get("app.page_title", "DR-10 PHC insurance review"), layout=CFG.get("app.layout", "wide"))
 
@@ -49,7 +81,8 @@ counts = svc.counts()
 for status in QUEUE_STATES:
     st.sidebar.metric(status.replace("_", " ").title(), counts.get(status, 0))
 if st.sidebar.button("Refresh reporting tables", key="refresh"):
-    st.sidebar.success(reporting.refresh(ctx))
+    reporting.refresh(ctx)
+    st.sidebar.success("Page Refreshed")
 
 tab_queue, tab_case, tab_unmatched, tab_dash = st.tabs(["Queue", "Case review", "Unmatched mail", "Dashboard"])
 
@@ -104,7 +137,7 @@ with tab_case:
                 seen = {True: "found in the document", False: "NOT found literally in the document", None: "not extracted"}[f.grounded]
                 st.markdown(f"**{f.label}** · {seen}")
                 if f.editable_key:
-                    new = st.text_input(f.label, value="" if f.value is None else str(f.value), key=f"edit_{f.editable_key}", label_visibility="collapsed")
+                    new = st.text_input(f.label, value="" if f.value is None else str(f.value), key=f"edit_{case_id}_{f.editable_key}", label_visibility="collapsed")
                     if new != ("" if f.value is None else str(f.value)):
                         edits[f.editable_key] = new or None
                 else:
@@ -119,9 +152,9 @@ with tab_case:
             a, b, c = st.columns(3)
             if a.button("Approve" if not edits else "Edit & approve", key="approve", type="primary"):
                 try:
-                    st.success(f"FMS updated: {svc.approve(case_id, edits or None)}")
+                    st.success(approved_message(svc.approve(case_id, edits or None)))
                 except ActionError as err:
-                    st.error(str(err))
+                    st.error("Error: " + str(err).replace("\n", "  \n"))
             hard = [code for code, entry in ctx.config.reasons().items() if entry["severity"] == "hard"]
             picked = b.multiselect("Reasons for resubmission", hard, key="resub_reasons")
             if b.button("Request resubmission", key="resubmit", disabled=not picked):
@@ -129,7 +162,7 @@ with tab_case:
                     svc.request_resubmission(case_id, picked)
                     st.success("Driver has been asked for a new document")
                 except ActionError as err:
-                    st.error(str(err))
+                    st.error("Error: " + str(err).replace("\n", "  \n"))
             if c.button("Escalate to call list", key="escalate"):
                 svc.escalate(case_id)
                 st.success("Added to the call list")
@@ -144,7 +177,7 @@ with tab_unmatched:
         doc = st.selectbox("Document", un["doc_key"].tolist(), key="un_doc")
         target = st.selectbox("Belongs to case", svc.queue(["NEW", "REMINDED", "ESCALATED", "RESUBMISSION_REQUESTED", "INTERIM_COVER"])["case_id"].tolist(), key="un_case")
         if st.button("Link and process", key="un_link"):
-            st.success(svc.link_unmatched(doc, target))
+            st.success(f"Linked {doc} to {target}. " + routed_message(svc.link_unmatched(doc, target)))
 
 # --------------------------------------------------------------------------------------------------------------------------------- dashboard
 with tab_dash:

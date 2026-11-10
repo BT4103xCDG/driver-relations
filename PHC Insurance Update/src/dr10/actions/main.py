@@ -47,7 +47,7 @@ def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | No
     if case is None:
         raise ActionError(f"unknown case {case_id}")
     if case["status"] not in APPROVABLE:
-        raise ActionError(f"{case_id} is {case['status']}: only AUTO_VERIFIED or NEEDS_REVIEW cases can be approved")
+        raise ActionError(f"{case_id} is {case['status']}. Only AUTO_VERIFIED or NEEDS_REVIEW cases can be approved.")
     a = case["attrs"]
     values = {f: a.get(attr) for f, attr in EDITABLE.items()}
     corrections = []

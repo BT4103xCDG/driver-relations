@@ -76,7 +76,7 @@ def test_bad_edits_are_refused_before_anything_is_written(ctx, edits, message):
 def test_only_reviewable_cases_can_be_approved(ctx):
     load_vehicles(ctx, [dict(veh=VEH, expiry="2026-11-10")])
     run_day(ctx, "2026-10-25")
-    with pytest.raises(officer.ActionError, match="only AUTO_VERIFIED or NEEDS_REVIEW"):
+    with pytest.raises(officer.ActionError, match="Only AUTO_VERIFIED or NEEDS_REVIEW"):
         officer.approve(ctx, tokens.case_id(VEH, "2026-11-10"), OFFICER)
     with pytest.raises(officer.ActionError, match="unknown case"):
         officer.approve(ctx, "DR10-NOPE-NEW", OFFICER)
