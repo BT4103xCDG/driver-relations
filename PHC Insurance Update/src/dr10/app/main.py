@@ -47,6 +47,8 @@ def approved_message(result: dict) -> str:
         text += f"FMS updated for {result['case_id']}: insured {period}. The case is closed."
     text += (" The driver was emailed a confirmation." if result["notified"].get("email")
              else " The driver has no email on record, so no confirmation was sent: call them if needed.")
+    if result.get("reassociated"):
+        text += " The vehicle is associated with the driver again in FMS."
     if result["corrections"]:
         text += f" {result['corrections']} edited field(s) saved as corrections."
     return text
@@ -120,6 +122,18 @@ with tab_case:
         with right:
             st.subheader(f"{d.case['subject_key']} · {d.report_row['DRV_NM']}")
             st.caption(f"{d.case['status']} · {d.case['bucket']} days to expiry · expires {d.case['expiry_date']} · FMS currently {d.fms_policy and d.fms_policy.get('INS_EXPIRY')}")
+            assignment = d.case["attrs"].get("fms_assignment")
+            if assignment == "DEASSOCIATED":
+                st.info(f"Insurance expired: the vehicle was de-associated from the driver in FMS on {_day(d.case['attrs'].get('deassociated_at'))}. "
+                        "Approving a valid renewal associates it again.")
+            elif assignment == "PENDING_LOGOUT":
+                st.warning("Insurance expired, but the driver is still logged into the Driver App, so FMS cannot de-associate the vehicle yet. "
+                           "Call the driver and ask them to log out.")
+                if st.button("Driver has logged out", key=f"logged_out_{case_id}"):
+                    if svc.driver_logged_out(case_id) == "DEASSOCIATED":
+                        st.success("Vehicle de-associated from the driver in FMS.")
+                    else:
+                        st.error("Error: FMS still shows the driver logged in. The vehicle is not de-associated yet.")
             if d.reading:
                 r = d.reading
                 st.caption(f"Read by {r['engine']} (OCR confidence {r['ocr_conf']:.0%}) · classified {r['doc_type']}" + (f" · flags: {', '.join(r['flags'])}" if r['flags'] else "")

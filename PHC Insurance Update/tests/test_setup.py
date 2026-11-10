@@ -37,7 +37,7 @@ def test_every_test_document_exists_and_its_vehicle_and_case_are_in_the_mock_rec
 def test_the_mock_data_files_are_plain_csv_the_user_can_edit():
     files = sorted(p.name for p in (MOCK_DATA_DIR / "fms").glob("*.csv"))
     assert files == ["drivers.csv", "insurance_policies.csv", "vehicles.csv"]
-    assert list(pd.read_csv(MOCK_DATA_DIR / "fms" / "vehicles.csv").columns) == ["VEH_REGN", "fleet_type", "current_driver_id"]
+    assert list(pd.read_csv(MOCK_DATA_DIR / "fms" / "vehicles.csv").columns) == ["VEH_REGN", "fleet_type", "current_driver_id", "app_logged_in"]
 
 
 def test_no_script_in_the_project_generates_documents_or_records():

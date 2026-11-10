@@ -70,6 +70,10 @@ def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | No
     if evidence and Path(evidence).exists():
         ctx.fms.attach_evidence(veh, f"{veh}_{values['end']}{Path(evidence).suffix}", Path(evidence).read_bytes(), approval_id)
     book = ctx.casebook()
+    assignment = (ctx.fms.get_assignment(veh) or {}).get("status")
+    reassociated = a.get("fms_assignment") == "DEASSOCIATED" and assignment == "ASSOCIATED"
+    if assignment and a.get("fms_assignment"):
+        book.update(case_id, fms_assignment=assignment)
     seconds = float(ctx.config.threshold("bulk_approve_seconds_per_case" if bulk else "review_seconds_per_case", 45)) if review_seconds is None else review_seconds
     ctx.metrics.record(case_id, "dr10", "officer_bulk_approve" if bulk else "officer_review", seconds=0, officer_seconds=seconds, actor=officer)
     if interim:
@@ -89,7 +93,7 @@ def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | No
     if corrections:
         ctx.store.append(CORRECTIONS, pd.DataFrame(corrections))
     return {"case_id": case_id, "approval_id": approval_id, "interim": interim, "start": values["start"], "end": values["end"], "notified": sent,
-            "corrections": len(corrections)}
+            "corrections": len(corrections), "reassociated": reassociated}
 
 
 def bulk_approve(ctx: Context, case_ids: list[str], officer: str) -> dict[str, Any]:

@@ -113,6 +113,15 @@ class FmsInsClient(ABC):
     @abstractmethod
     def attach_evidence(self, veh_regn: str, filename: str, data: bytes, approval_id: str | None) -> str: ...
 
+    def run_day0_deassociation(self, run_date: str) -> dict[str, list[str]]:
+        """FMS policy: on the insurance expiry date (Day 0) the vehicle is de-associated from its driver; a driver still logged into the
+        Driver App blocks it. Returns the vehicles de-associated now and those blocked. A real FMS runs this itself: the connector reports it."""
+        return {"deassociated": [], "pending_logout": []}
+
+    def get_assignment(self, veh_regn: str) -> dict[str, Any] | None:
+        """status ASSOCIATED | PENDING_LOGOUT | DEASSOCIATED, driver_id (the last driver once de-associated), deassociated_at. None = unknown."""
+        return None
+
 
 class PortalUnavailable(RuntimeError):
     """The external portal is down or timing out. Callers retry, then fall back to a manual check."""

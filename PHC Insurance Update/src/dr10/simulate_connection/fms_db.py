@@ -3,6 +3,10 @@
 Behaves like the real thing where it matters: the expiry report has the same columns and masks the IC number,
 and every write must carry an officer approval id that exists in the audit trail (otherwise PermissionError).
 Every accepted write is logged in `update_log`.
+
+Day 0 (run_day0_deassociation): on the insurance expiry date FMS de-associates the vehicle from its driver. A driver still logged into the
+Driver App blocks it until they log out. A de-associated vehicle keeps its last driver (`last_driver_id`), so the reads below still name the
+driver DR-10 must chase; an approved renewal re-associates them. These changes are logged in `assignment_log`.
 """
 from __future__ import annotations
 
@@ -28,7 +32,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS drivers (
     driver_id TEXT PRIMARY KEY, DRV_NM TEXT NOT NULL, DRV_IC_N TEXT, MOBILE1_N TEXT, EMAIL TEXT);
 CREATE TABLE IF NOT EXISTS vehicles (
-    VEH_REGN TEXT PRIMARY KEY, fleet_type TEXT DEFAULT 'PHC', current_driver_id TEXT REFERENCES drivers(driver_id));
+    VEH_REGN TEXT PRIMARY KEY, fleet_type TEXT DEFAULT 'PHC', current_driver_id TEXT REFERENCES drivers(driver_id),
+    last_driver_id TEXT, deassociated_at TEXT, app_logged_in INTEGER DEFAULT 0, deassociation_blocked_at TEXT);
 CREATE TABLE IF NOT EXISTS insurance_policies (
     VEH_REGN TEXT PRIMARY KEY REFERENCES vehicles(VEH_REGN), insurer TEXT, policy_no TEXT, policy_holder TEXT,
     INS_EFFECTIVE TEXT, INS_EXPIRY TEXT, doc_type TEXT, interim_flag INTEGER DEFAULT 0, updated_at TEXT);
@@ -38,7 +43,14 @@ CREATE TABLE IF NOT EXISTS attachments (
 CREATE TABLE IF NOT EXISTS update_log (
     log_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, VEH_REGN TEXT, action TEXT, before_json TEXT,
     after_json TEXT, approval_id TEXT, actor TEXT);
+CREATE TABLE IF NOT EXISTS assignment_log (
+    log_id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, VEH_REGN TEXT, driver_id TEXT, action TEXT, reason TEXT,
+    approval_id TEXT, actor TEXT);
 """
+# Added to vehicles after the first release: an older database gets them on open.
+VEHICLE_COLUMNS = {"last_driver_id": "TEXT", "deassociated_at": "TEXT", "app_logged_in": "INTEGER DEFAULT 0", "deassociation_blocked_at": "TEXT"}
+# The driver a vehicle belongs to for DR-10: the current one, or the last one once FMS has de-associated the vehicle.
+DRIVER_JOIN = "JOIN drivers d ON d.driver_id = COALESCE(v.current_driver_id, v.last_driver_id)"
 
 
 def _safe(name: str) -> str:
@@ -56,6 +68,10 @@ class SimFmsInsClient(FmsInsClient):
         self.clock = clock or Clock()
         with self._conn() as conn:
             conn.executescript(SCHEMA)
+            have = {row[1] for row in conn.execute("PRAGMA table_info(vehicles)")}
+            for column, decl in VEHICLE_COLUMNS.items():
+                if column not in have:
+                    conn.execute(f"ALTER TABLE vehicles ADD COLUMN {column} {decl}")
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -72,7 +88,7 @@ class SimFmsInsClient(FmsInsClient):
     def load_fleet(self, drivers: pd.DataFrame, vehicles: pd.DataFrame, policies: pd.DataFrame) -> None:
         """Replace the whole simulated FMS content (the setup phase loads the mock records here)."""
         with self._conn() as conn:
-            for table in ("update_log", "attachments", "insurance_policies", "vehicles", "drivers"):
+            for table in ("update_log", "assignment_log", "attachments", "insurance_policies", "vehicles", "drivers"):
                 conn.execute(f"DELETE FROM {table}")
             drivers.to_sql("drivers", conn, if_exists="append", index=False)
             vehicles.to_sql("vehicles", conn, if_exists="append", index=False)
@@ -86,8 +102,8 @@ class SimFmsInsClient(FmsInsClient):
     def get_expiry_report(self, run_date: str, window_days: int | None = None) -> pd.DataFrame:
         """The 'PHC Rental INS Expire alert report': 7 columns, IC masked, blanks kept (no insurance on record)."""
         run = parse_any(run_date)
-        sql = """SELECT d.DRV_NM, d.DRV_IC_N, v.VEH_REGN, d.MOBILE1_N, d.EMAIL, p.INS_EFFECTIVE, p.INS_EXPIRY
-                 FROM vehicles v JOIN drivers d ON d.driver_id = v.current_driver_id
+        sql = f"""SELECT d.DRV_NM, d.DRV_IC_N, v.VEH_REGN, d.MOBILE1_N, d.EMAIL, p.INS_EFFECTIVE, p.INS_EXPIRY
+                 FROM vehicles v {DRIVER_JOIN}
                  LEFT JOIN insurance_policies p ON p.VEH_REGN = v.VEH_REGN"""
         params: list[Any] = []
         if window_days is not None:
@@ -102,9 +118,9 @@ class SimFmsInsClient(FmsInsClient):
 
     def export_insurance_records(self) -> pd.DataFrame:
         with self._conn() as conn:
-            return pd.read_sql_query("""SELECT v.VEH_REGN, d.DRV_NM, p.insurer, p.policy_no, p.policy_holder, p.INS_EFFECTIVE, p.INS_EXPIRY,
+            return pd.read_sql_query(f"""SELECT v.VEH_REGN, d.DRV_NM, p.insurer, p.policy_no, p.policy_holder, p.INS_EFFECTIVE, p.INS_EXPIRY,
                                                p.doc_type, p.interim_flag, p.updated_at
-                                        FROM vehicles v JOIN drivers d ON d.driver_id = v.current_driver_id
+                                        FROM vehicles v {DRIVER_JOIN}
                                         LEFT JOIN insurance_policies p ON p.VEH_REGN = v.VEH_REGN ORDER BY v.rowid""", conn)
 
     def _one(self, sql: str, params: tuple) -> dict[str, Any] | None:
@@ -116,8 +132,8 @@ class SimFmsInsClient(FmsInsClient):
         return self._one("SELECT * FROM insurance_policies WHERE VEH_REGN = ?", (veh_regn,))
 
     def get_driver(self, veh_regn: str) -> dict[str, Any] | None:
-        row = self._one("""SELECT d.driver_id, d.DRV_NM, d.DRV_IC_N, d.MOBILE1_N, d.EMAIL, v.fleet_type FROM vehicles v
-                           JOIN drivers d ON d.driver_id = v.current_driver_id WHERE v.VEH_REGN = ?""", (veh_regn,))
+        row = self._one(f"""SELECT d.driver_id, d.DRV_NM, d.DRV_IC_N, d.MOBILE1_N, d.EMAIL, v.fleet_type FROM vehicles v
+                           {DRIVER_JOIN} WHERE v.VEH_REGN = ?""", (veh_regn,))
         if row:
             row["DRV_IC_N"] = nric.mask(row["DRV_IC_N"])      # pipelines never see clear NRICs
         return row
@@ -125,9 +141,51 @@ class SimFmsInsClient(FmsInsClient):
     def vehicles_for_email(self, email: str) -> list[str]:
         """Vehicles whose driver has this email address (used to match inbound mail)."""
         with self._conn() as conn:
-            rows = conn.execute("""SELECT v.VEH_REGN FROM vehicles v JOIN drivers d ON d.driver_id = v.current_driver_id
+            rows = conn.execute(f"""SELECT v.VEH_REGN FROM vehicles v {DRIVER_JOIN}
                                    WHERE lower(d.EMAIL) = lower(?)""", (email,)).fetchall()
         return [r[0] for r in rows]
+
+    def get_assignment(self, veh_regn: str) -> dict[str, Any] | None:
+        row = self._one("SELECT * FROM vehicles WHERE VEH_REGN = ?", (veh_regn,))
+        if row is None:
+            return None
+        status = ("DEASSOCIATED" if row["current_driver_id"] is None else
+                  "PENDING_LOGOUT" if row["deassociation_blocked_at"] else "ASSOCIATED")
+        return {"status": status, "driver_id": row["current_driver_id"] or row["last_driver_id"],
+                "deassociated_at": row["deassociated_at"], "app_logged_in": bool(row["app_logged_in"])}
+
+    # ---- FMS's own Day-0 job (no officer approval: it is FMS policy, not a DR-10 decision) -------------------------------
+    def run_day0_deassociation(self, run_date: str) -> dict[str, list[str]]:
+        run = iso(parse_any(run_date))
+        done, blocked = [], []
+        with self._conn() as conn:
+            rows = conn.execute("""SELECT v.VEH_REGN, v.current_driver_id, v.app_logged_in, v.deassociation_blocked_at, p.INS_EXPIRY
+                                   FROM vehicles v JOIN insurance_policies p ON p.VEH_REGN = v.VEH_REGN
+                                   WHERE v.current_driver_id IS NOT NULL AND p.INS_EXPIRY IS NOT NULL AND p.INS_EXPIRY <= ?""",
+                                (run,)).fetchall()
+            for r in rows:
+                if r["app_logged_in"]:
+                    if not r["deassociation_blocked_at"]:
+                        conn.execute("UPDATE vehicles SET deassociation_blocked_at = ? WHERE VEH_REGN = ?", (self.clock.now_iso(), r["VEH_REGN"]))
+                        self._log_assignment(conn, r["VEH_REGN"], r["current_driver_id"], "DEASSOCIATION_BLOCKED",
+                                             "driver still logged into the Driver App")
+                    blocked.append(r["VEH_REGN"])
+                    continue
+                conn.execute("""UPDATE vehicles SET last_driver_id = current_driver_id, current_driver_id = NULL, deassociated_at = ?,
+                                deassociation_blocked_at = NULL WHERE VEH_REGN = ?""", (self.clock.now_iso(), r["VEH_REGN"]))
+                self._log_assignment(conn, r["VEH_REGN"], r["current_driver_id"], "DEASSOCIATE", f"insurance expired {r['INS_EXPIRY']}")
+                done.append(r["VEH_REGN"])
+        return {"deassociated": done, "pending_logout": blocked}
+
+    def simulate_driver_logout(self, veh_regn: str) -> None:
+        """The simulated Driver App: the driver logs out (in production the driver does this on their phone)."""
+        with self._conn() as conn:
+            conn.execute("UPDATE vehicles SET app_logged_in = 0 WHERE VEH_REGN = ?", (veh_regn,))
+
+    def _log_assignment(self, conn: sqlite3.Connection, veh_regn: str, driver_id: str | None, action: str, reason: str,
+                        approval_id: str | None = None, actor: str = "fms-day0") -> None:
+        conn.execute("INSERT INTO assignment_log (ts, VEH_REGN, driver_id, action, reason, approval_id, actor) VALUES (?,?,?,?,?,?,?)",
+                     (self.clock.now_iso(), veh_regn, driver_id, action, reason, approval_id, actor))
 
     # ---- writes (officer approval required) -----------------------------------------------------------
     def _require_approval(self, approval_id: str | None) -> None:
@@ -161,6 +219,14 @@ class SimFmsInsClient(FmsInsClient):
                          "VALUES (?,?,?,?,?,?,?)",
                          (self.clock.now_iso(), veh_regn, "UPDATE_INSURANCE", json.dumps(before), json.dumps(after),
                           approval_id, "dr10-bot"))
+            if end and end >= iso(self.clock.today()):          # valid insurance again: undo Day 0 (re-associate / cancel a blocked removal)
+                vehicle = conn.execute("SELECT * FROM vehicles WHERE VEH_REGN = ?", (veh_regn,)).fetchone()
+                if vehicle["current_driver_id"] is None and vehicle["last_driver_id"]:
+                    conn.execute("""UPDATE vehicles SET current_driver_id = last_driver_id, last_driver_id = NULL, deassociated_at = NULL
+                                    WHERE VEH_REGN = ?""", (veh_regn,))
+                    self._log_assignment(conn, veh_regn, vehicle["last_driver_id"], "REASSOCIATE", f"insurance renewed to {end}", approval_id, "dr10-bot")
+                elif vehicle["deassociation_blocked_at"]:
+                    conn.execute("UPDATE vehicles SET deassociation_blocked_at = NULL WHERE VEH_REGN = ?", (veh_regn,))
 
     def attach_evidence(self, veh_regn: str, filename: str, data: bytes, approval_id: str | None) -> str:
         self._require_approval(approval_id)
@@ -181,3 +247,6 @@ class SimFmsInsClient(FmsInsClient):
 
     def update_log(self) -> pd.DataFrame:
         return self.table("update_log")
+
+    def assignment_log(self) -> pd.DataFrame:
+        return self.table("assignment_log")

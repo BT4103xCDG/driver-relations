@@ -24,6 +24,7 @@ PRIORITY = {states.ESCALATED: 0, states.NEEDS_REVIEW: 1, states.AUTO_VERIFIED: 2
 SHOWN_FIELDS = {"vehicle_no": "Vehicle", "policy_holder": "Policy holder", "end": "Expiry", "start": "Effective", "insurer": "Insurer", "policy_no": "Policy no."}
 EDITABLE_KEYS = {"end": "end", "start": "start", "insurer": "insurer", "policy_no": "policy_no", "policy_holder": "policy_holder"}
 CHECK_COLUMNS = ["rule_id", "name", "status", "severity", "reason", "detail"]
+FMS_ASSIGNMENT = {"DEASSOCIATED": "de-associated", "PENDING_LOGOUT": "logged in: call driver"}        # the queue's FMS column (Day 0)
 
 
 @dataclass
@@ -84,11 +85,12 @@ class ReviewService:
         cases = self.ctx.casebook().to_frame()
         cases = cases[cases["status"].isin(statuses or QUEUE_STATES)]
         if cases.empty:
-            return pd.DataFrame(columns=["case_id", "VEH_REGN", "DRV_NM", "status", BUCKET_COLUMN, "days_to_expiry", "reasons", "insurer", "proposed_end", "updated_at"])
+            return pd.DataFrame(columns=["case_id", "VEH_REGN", "DRV_NM", "status", BUCKET_COLUMN, "days_to_expiry", "FMS", "reasons", "insurer", "proposed_end", "updated_at"])
         attrs = cases["attrs"].map(lambda a: json.loads(a) if isinstance(a, str) and a else {})
         out = pd.DataFrame({
             "case_id": cases["case_id"], "VEH_REGN": cases["subject_key"], "DRV_NM": attrs.map(lambda a: a.get("driver_name")), "status": cases["status"],
-            BUCKET_COLUMN: cases["bucket"], "days_to_expiry": cases["days_to_expiry"], "reasons": attrs.map(lambda a: ",".join(a.get("reasons", []))),
+            BUCKET_COLUMN: cases["bucket"], "days_to_expiry": cases["days_to_expiry"], "FMS": attrs.map(lambda a: FMS_ASSIGNMENT.get(a.get("fms_assignment"), "")),
+            "reasons": attrs.map(lambda a: ",".join(a.get("reasons", []))),
             "insurer": attrs.map(lambda a: a.get("insurer")), "proposed_end": attrs.map(lambda a: a.get("proposed_end")),
             "updated_at": cases["updated_at"]})
         if bucket:
@@ -166,6 +168,20 @@ class ReviewService:
 
     def escalate(self, case_id: str, note: str = "") -> None:
         officer.escalate(self.ctx, case_id, self.officer, note)
+
+    def driver_logged_out(self, case_id: str) -> str | None:
+        """The officer called the driver, who has now logged out of the Driver App: FMS completes the Day-0 de-association.
+        Returns the vehicle's FMS status afterwards."""
+        from ..ingestion.deassociation import apply_day0
+        book = self.ctx.casebook()
+        veh = book.get(case_id)["subject_key"]
+        book.record_event(case_id, "DRIVER_LOGGED_OUT", actor=self.officer, reason="driver logged out of the Driver App after a call")
+        book.flush()
+        logout = getattr(self.ctx.fms, "simulate_driver_logout", None)           # only the simulated FMS: a real driver logs out on their own phone
+        if logout:
+            logout(veh)
+        apply_day0(self.ctx)
+        return (self.ctx.fms.get_assignment(veh) or {}).get("status")
 
     # ---- unmatched mail ------------------------------------------------------------------------------------------------------------------------------------------
     def unmatched(self) -> pd.DataFrame:
