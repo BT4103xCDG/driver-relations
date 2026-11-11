@@ -54,6 +54,16 @@ def approved_message(result: dict) -> str:
     return text
 
 
+def deassociated_message(result: dict) -> str:
+    """The de-associate action's result, as a sentence for the officer."""
+    text = f"De-associated {result['deassociated']} vehicle(s) from FMS."
+    if result["logged_in"]:
+        text += f" {result['logged_in']} driver(s) are still logged into the Driver App: added to the call list."
+    if result["failed"]:
+        text += f" {len(result['failed'])} refused: not due for removal."
+    return text
+
+
 def routed_message(counts: dict) -> str:
     """route_pending's counts, as a sentence."""
     if not counts.get("routed"):
@@ -90,6 +100,8 @@ tab_queue, tab_case, tab_unmatched, tab_dash = st.tabs(["Queue", "Case review", 
 
 # ------------------------------------------------------------------------------------------------------------------------------ queue
 with tab_queue:
+    if "queue_feedback" in st.session_state:                       # set by a bulk action just before the page reloaded
+        st.success(st.session_state.pop("queue_feedback"))
     c1, c2, c3, c4 = st.columns(4)
     statuses = c1.multiselect("Status", list(QUEUE_STATES), default=[s for s in QUEUE_STATES if s not in CFG.get("app.queue_hidden_by_default", [])], key="f_status")
     bucket = c2.selectbox(DISPLAY_NAME, ["", *LABEL_ORDER], key="f_bucket") or None
@@ -102,7 +114,15 @@ with tab_queue:
     chosen = st.multiselect("Cases to bulk-approve", auto_ids, default=auto_ids, key="bulk_ids")
     if st.button(f"Bulk approve {len(chosen)} cases", key="bulk_approve", disabled=not chosen):
         result = svc.bulk_approve(chosen)
-        st.success(f"Approved {result['approved']} cases" + (f"; {len(result['failed'])} refused" if result["failed"] else ""))
+        st.session_state["queue_feedback"] = f"Approved {result['approved']} cases" + (f"; {len(result['failed'])} refused" if result["failed"] else "")
+        st.rerun()
+    every = svc.queue(list(QUEUE_STATES))                          # due vehicles in every status, whatever the filters above show
+    due_ids = every.loc[every["FMS"] == "due for removal", "case_id"].tolist()
+    st.markdown(f"**{len(due_ids)} vehicles** have expired insurance and no cover note: they can be removed from FMS together.")
+    chosen_due = st.multiselect("Vehicles to de-associate from FMS", due_ids, default=due_ids, key="deassoc_ids")
+    if st.button(f"Bulk de-associate {len(chosen_due)} vehicles", key="bulk_deassociate", disabled=not chosen_due):
+        st.session_state["queue_feedback"] = deassociated_message(svc.bulk_deassociate(chosen_due))
+        st.rerun()
     case_choice = st.selectbox("Open a case", [""] + queue["case_id"].tolist(), key="case_choice")
 
 # --------------------------------------------------------------------------------------------------------------------------- case review
@@ -123,9 +143,16 @@ with tab_case:
             st.subheader(f"{d.case['subject_key']} · {d.report_row['DRV_NM']}")
             st.caption(f"{d.case['status']} · {d.case['bucket']} days to expiry · expires {d.case['expiry_date']} · FMS currently {d.fms_policy and d.fms_policy.get('INS_EXPIRY')}")
             assignment = d.case["attrs"].get("fms_assignment")
-            if assignment == "DEASSOCIATED":
+            if assignment == "DUE":
+                st.warning("Insurance expired and there is no cover note: the vehicle is due to be de-associated from the driver in FMS.")
+                if st.button("De-associate from FMS", key=f"deassociate_{case_id}"):
+                    st.success(deassociated_message(svc.bulk_deassociate([case_id])))
+            elif assignment == "DEASSOCIATED":
                 st.info(f"Insurance expired: the vehicle was de-associated from the driver in FMS on {_day(d.case['attrs'].get('deassociated_at'))}. "
                         "Approving a valid renewal associates it again.")
+            elif assignment == "HELD":
+                st.info(f"Insurance expired, but the driver sent a cover note valid until {_day(d.case['attrs'].get('cover_until'))}, "
+                        "so FMS keeps the vehicle with the driver until then.")
             elif assignment == "PENDING_LOGOUT":
                 st.warning("Insurance expired, but the driver is still logged into the Driver App, so FMS cannot de-associate the vehicle yet. "
                            "Call the driver and ask them to log out.")

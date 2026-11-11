@@ -24,7 +24,7 @@ PRIORITY = {states.ESCALATED: 0, states.NEEDS_REVIEW: 1, states.AUTO_VERIFIED: 2
 SHOWN_FIELDS = {"vehicle_no": "Vehicle", "policy_holder": "Policy holder", "end": "Expiry", "start": "Effective", "insurer": "Insurer", "policy_no": "Policy no."}
 EDITABLE_KEYS = {"end": "end", "start": "start", "insurer": "insurer", "policy_no": "policy_no", "policy_holder": "policy_holder"}
 CHECK_COLUMNS = ["rule_id", "name", "status", "severity", "reason", "detail"]
-FMS_ASSIGNMENT = {"DEASSOCIATED": "de-associated", "PENDING_LOGOUT": "logged in: call driver"}        # the queue's FMS column (Day 0)
+FMS_ASSIGNMENT = {"DUE": "due for removal", "DEASSOCIATED": "de-associated", "PENDING_LOGOUT": "logged in: call driver", "HELD": "kept: cover note"}        # the queue's FMS column (Day 0)
 
 
 @dataclass
@@ -166,13 +166,15 @@ class ReviewService:
     def request_resubmission(self, case_id: str, reasons: list[str], note: str = "") -> dict[str, Any]:
         return officer.request_resubmission(self.ctx, case_id, self.officer, reasons, note)
 
+    def bulk_deassociate(self, case_ids: list[str]) -> dict[str, Any]:
+        return officer.deassociate(self.ctx, case_ids, self.officer)
+
     def escalate(self, case_id: str, note: str = "") -> None:
         officer.escalate(self.ctx, case_id, self.officer, note)
 
     def driver_logged_out(self, case_id: str) -> str | None:
-        """The officer called the driver, who has now logged out of the Driver App: FMS completes the Day-0 de-association.
+        """The officer called the driver, who has now logged out of the Driver App: the de-association is tried again.
         Returns the vehicle's FMS status afterwards."""
-        from ..ingestion.deassociation import apply_day0
         book = self.ctx.casebook()
         veh = book.get(case_id)["subject_key"]
         book.record_event(case_id, "DRIVER_LOGGED_OUT", actor=self.officer, reason="driver logged out of the Driver App after a call")
@@ -180,7 +182,7 @@ class ReviewService:
         logout = getattr(self.ctx.fms, "simulate_driver_logout", None)           # only the simulated FMS: a real driver logs out on their own phone
         if logout:
             logout(veh)
-        apply_day0(self.ctx)
+        self.bulk_deassociate([case_id])
         return (self.ctx.fms.get_assignment(veh) or {}).get("status")
 
     # ---- unmatched mail ------------------------------------------------------------------------------------------------------------------------------------------

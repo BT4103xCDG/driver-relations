@@ -114,6 +114,39 @@ def bulk_approve(ctx: Context, case_ids: list[str], officer: str) -> dict[str, A
     return {"approved": len(done), "failed": failed}
 
 
+def deassociate(ctx: Context, case_ids: list[str], officer: str) -> dict[str, Any]:
+    """Day 0: remove vehicles whose insurance expired from their driver in FMS, one or many in one action (like bulk approve).
+    Each removal is an officer approval in the audit trail. A driver still logged into the Driver App blocks it: the case goes on the call list."""
+    from ..ingestion.deassociation import CALLABLE, DEASSOCIATED, DUE, PENDING_LOGOUT
+    removed, logged_in, failed = [], [], []
+    for case_id in case_ids:
+        book = ctx.casebook()
+        case = book.get(case_id)
+        if case is None or case["attrs"].get("fms_assignment") not in (DUE, PENDING_LOGOUT):
+            failed.append((case_id, "only vehicles due for removal (insurance expired, no cover note) can be de-associated"))
+            continue
+        veh = case["subject_key"]
+        approval_id = book.approve(case_id, officer, reason="de-associate from FMS: insurance expired", payload={"action": "DEASSOCIATE"})
+        book.flush()                                                              # the FMS adapter checks the audit trail
+        status = ctx.fms.deassociate(veh, approval_id)
+        book = ctx.casebook()
+        if status == DEASSOCIATED:
+            book.record_event(case_id, "VEHICLE_DEASSOCIATED", actor=officer, reason="insurance expired: vehicle de-associated from the driver in FMS",
+                              approval_id=approval_id)
+            book.update(case_id, fms_assignment=DEASSOCIATED, deassociated_at=(ctx.fms.get_assignment(veh) or {}).get("deassociated_at"))
+            removed.append(case_id)
+        else:
+            if case["attrs"].get("fms_assignment") != PENDING_LOGOUT:
+                book.record_event(case_id, "DEASSOCIATION_BLOCKED", actor=officer, reason="driver still logged into the Driver App", approval_id=approval_id)
+                if case["status"] in CALLABLE:
+                    book.transition(case_id, states.ESCALATED, actor=officer, reason="driver still logged into the Driver App: call them to log out",
+                                    next_action="CALL", next_action_date=ctx.run_date.isoformat())
+            book.update(case_id, fms_assignment=PENDING_LOGOUT)
+            logged_in.append(case_id)
+        book.flush()
+    return {"deassociated": len(removed), "logged_in": len(logged_in), "failed": failed}
+
+
 def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list[str], note: str = "") -> dict[str, Any]:
     book = ctx.casebook()
     case = book.get(case_id)

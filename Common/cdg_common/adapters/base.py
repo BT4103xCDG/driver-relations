@@ -113,10 +113,10 @@ class FmsInsClient(ABC):
     @abstractmethod
     def attach_evidence(self, veh_regn: str, filename: str, data: bytes, approval_id: str | None) -> str: ...
 
-    def run_day0_deassociation(self, run_date: str) -> dict[str, list[str]]:
-        """FMS policy: on the insurance expiry date (Day 0) the vehicle is de-associated from its driver; a driver still logged into the
-        Driver App blocks it. Returns the vehicles de-associated now and those blocked. A real FMS runs this itself: the connector reports it."""
-        return {"deassociated": [], "pending_logout": []}
+    def deassociate(self, veh_regn: str, approval_id: str | None) -> str:
+        """Day 0: remove the vehicle from its driver once the insurance has expired. Must raise PermissionError unless `approval_id` is a valid
+        officer approval. Returns DEASSOCIATED, or PENDING_LOGOUT when the driver is still logged into the Driver App (nothing changed)."""
+        raise NotImplementedError("this FMS connector cannot de-associate vehicles")
 
     def get_assignment(self, veh_regn: str) -> dict[str, Any] | None:
         """status ASSOCIATED | PENDING_LOGOUT | DEASSOCIATED, driver_id (the last driver once de-associated), deassociated_at. None = unknown."""

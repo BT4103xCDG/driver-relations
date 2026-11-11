@@ -4,9 +4,10 @@ Behaves like the real thing where it matters: the expiry report has the same col
 and every write must carry an officer approval id that exists in the audit trail (otherwise PermissionError).
 Every accepted write is logged in `update_log`.
 
-Day 0 (run_day0_deassociation): on the insurance expiry date FMS de-associates the vehicle from its driver. A driver still logged into the
-Driver App blocks it until they log out. A de-associated vehicle keeps its last driver (`last_driver_id`), so the reads below still name the
-driver DR-10 must chase; an approved renewal re-associates them. These changes are logged in `assignment_log`.
+Day 0 (deassociate): once the insurance has expired, an officer removes the vehicle from its driver (approval required, like an insurance
+update). A driver still logged into the Driver App blocks it until they log out. A de-associated vehicle keeps its last driver
+(`last_driver_id`), so the reads below still name the driver DR-10 must chase; an approved renewal re-associates them. These changes are
+logged in `assignment_log`.
 """
 from __future__ import annotations
 
@@ -154,28 +155,25 @@ class SimFmsInsClient(FmsInsClient):
         return {"status": status, "driver_id": row["current_driver_id"] or row["last_driver_id"],
                 "deassociated_at": row["deassociated_at"], "app_logged_in": bool(row["app_logged_in"])}
 
-    # ---- FMS's own Day-0 job (no officer approval: it is FMS policy, not a DR-10 decision) -------------------------------
-    def run_day0_deassociation(self, run_date: str) -> dict[str, list[str]]:
-        run = iso(parse_any(run_date))
-        done, blocked = [], []
+    # ---- Day 0: an officer removes the vehicle from its driver (one at a time or in bulk; officer approval required) -----------------
+    def deassociate(self, veh_regn: str, approval_id: str | None) -> str:
+        """Returns DEASSOCIATED, or PENDING_LOGOUT when the driver is still logged into the Driver App (nothing changes until they log out)."""
+        self._require_approval(approval_id)
         with self._conn() as conn:
-            rows = conn.execute("""SELECT v.VEH_REGN, v.current_driver_id, v.app_logged_in, v.deassociation_blocked_at, p.INS_EXPIRY
-                                   FROM vehicles v JOIN insurance_policies p ON p.VEH_REGN = v.VEH_REGN
-                                   WHERE v.current_driver_id IS NOT NULL AND p.INS_EXPIRY IS NOT NULL AND p.INS_EXPIRY <= ?""",
-                                (run,)).fetchall()
-            for r in rows:
-                if r["app_logged_in"]:
-                    if not r["deassociation_blocked_at"]:
-                        conn.execute("UPDATE vehicles SET deassociation_blocked_at = ? WHERE VEH_REGN = ?", (self.clock.now_iso(), r["VEH_REGN"]))
-                        self._log_assignment(conn, r["VEH_REGN"], r["current_driver_id"], "DEASSOCIATION_BLOCKED",
-                                             "driver still logged into the Driver App")
-                    blocked.append(r["VEH_REGN"])
-                    continue
-                conn.execute("""UPDATE vehicles SET last_driver_id = current_driver_id, current_driver_id = NULL, deassociated_at = ?,
-                                deassociation_blocked_at = NULL WHERE VEH_REGN = ?""", (self.clock.now_iso(), r["VEH_REGN"]))
-                self._log_assignment(conn, r["VEH_REGN"], r["current_driver_id"], "DEASSOCIATE", f"insurance expired {r['INS_EXPIRY']}")
-                done.append(r["VEH_REGN"])
-        return {"deassociated": done, "pending_logout": blocked}
+            v = conn.execute("SELECT * FROM vehicles WHERE VEH_REGN = ?", (veh_regn,)).fetchone()
+            if v is None:
+                raise KeyError(f"unknown vehicle {veh_regn}")
+            if v["current_driver_id"] is None:
+                return "DEASSOCIATED"
+            if v["app_logged_in"]:
+                if not v["deassociation_blocked_at"]:
+                    conn.execute("UPDATE vehicles SET deassociation_blocked_at = ? WHERE VEH_REGN = ?", (self.clock.now_iso(), veh_regn))
+                self._log_assignment(conn, veh_regn, v["current_driver_id"], "DEASSOCIATION_BLOCKED", "driver still logged into the Driver App", approval_id)
+                return "PENDING_LOGOUT"
+            conn.execute("""UPDATE vehicles SET last_driver_id = current_driver_id, current_driver_id = NULL, deassociated_at = ?,
+                            deassociation_blocked_at = NULL WHERE VEH_REGN = ?""", (self.clock.now_iso(), veh_regn))
+            self._log_assignment(conn, veh_regn, v["current_driver_id"], "DEASSOCIATE", "insurance expired", approval_id)
+        return "DEASSOCIATED"
 
     def simulate_driver_logout(self, veh_regn: str) -> None:
         """The simulated Driver App: the driver logs out (in production the driver does this on their phone)."""
@@ -183,7 +181,7 @@ class SimFmsInsClient(FmsInsClient):
             conn.execute("UPDATE vehicles SET app_logged_in = 0 WHERE VEH_REGN = ?", (veh_regn,))
 
     def _log_assignment(self, conn: sqlite3.Connection, veh_regn: str, driver_id: str | None, action: str, reason: str,
-                        approval_id: str | None = None, actor: str = "fms-day0") -> None:
+                        approval_id: str | None = None, actor: str = "dr10-bot") -> None:
         conn.execute("INSERT INTO assignment_log (ts, VEH_REGN, driver_id, action, reason, approval_id, actor) VALUES (?,?,?,?,?,?,?)",
                      (self.clock.now_iso(), veh_regn, driver_id, action, reason, approval_id, actor))
 
