@@ -14,6 +14,7 @@ from cdg_common.buckets import DISPLAY_NAME as BUCKET_COLUMN
 from .. import states
 from ..actions import main as officer
 from ..context import Context
+from ..ingestion import reminders
 from ..ocr_extraction.fields import extraction_from_json
 from ..ingestion.mail_ingest import BRONZE_DOCS
 from ..validate_insurance.main import CHECKS, ROUTES
@@ -207,3 +208,27 @@ class ReviewService:
         book.transition(case_id, states.DOC_RECEIVED, actor=self.officer, reason=f"linked {doc_key}", event_type="DOC_RECEIVED", idem_key=f"link:{doc_key}")
         book.flush()
         return route_pending(self.ctx)
+
+    # ---- reminder drafts --------------------------------------------------------------------------------------------------------------------------------
+    def reminder_drafts(self) -> list[dict[str, Any]]:
+        """Pending reminder drafts, enriched with current case eligibility for the app."""
+        book = self.ctx.casebook()
+        cases = {case["case_id"]: case for case in book.all()}
+        drafts = reminders.pending_reminder_drafts(book.events_frame())
+        for draft in drafts:
+            case = cases.get(draft["case_id"])
+            draft["status"] = case["status"] if case else None
+            draft["can_send"] = reminders.can_send_reminder(draft, case, self.ctx.run_date)
+        return drafts
+
+    def send_reminder(self, draft_id: str) -> dict[str, Any]:
+        """Send a reviewed reminder draft as this officer."""
+        return reminders.send_reminder(self.ctx, self.officer, draft_id)
+
+    def update_reminder_draft(self, draft_id: str, edits: dict[str, str]) -> dict[str, Any]:
+        """Save reminder message and identification edits as this officer."""
+        return reminders.update_reminder_draft(self.ctx, self.officer, draft_id, edits)
+
+    def send_all_reminders(self, draft_ids: set[str] | None = None) -> dict[str, Any]:
+        """Send eligible reminder drafts; drafts with unresolved issues are skipped."""
+        return reminders.send_all_reminders(self.ctx, self.officer, draft_ids)

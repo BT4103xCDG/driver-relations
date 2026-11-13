@@ -2,7 +2,7 @@
 
     run_fms_query    ask the FMS API for the vehicles whose insurance is expiring / overdue / missing  (a JSON list)
                      -> clean -> open or refresh one case per vehicle -> gold view
-    then             reminders.run_reminders (email reminders, call list)  and  mail_ingest.ingest_mail (new driver emails)
+    then             reminders.run_reminders (reminder drafts, call list)  and  mail_ingest.ingest_mail (new driver emails)
 Supporting files: clean.py, cases.py, reminders.py, mail_ingest.py.
 """
 from __future__ import annotations

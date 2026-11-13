@@ -24,6 +24,7 @@ from dr10.actions.main import ActionError                                # noqa:
 from cdg_common.config import Config                                         # noqa: E402
 from cdg_common.env import on_databricks                                      # noqa: E402
 from dr10.context import build_context                                      # noqa: E402
+from dr10.ingestion import reminders                                        # noqa: E402
 from dr10.paths import CONFIG_FILE                                           # noqa: E402
 
 ICON = {"PASS": "✅", "FAIL": "❌", "SKIPPED": "➖"}
@@ -76,6 +77,35 @@ CFG = Config.load(extra_dirs=[CONFIG_FILE])                                  # t
 st.set_page_config(page_title=CFG.get("app.page_title", "DR-10 PHC insurance review"), layout=CFG.get("app.layout", "wide"))
 
 
+@st.dialog("Edit reminder draft")
+def _edit_reminder_dialog():
+    draft = st.session_state["edit_reminder"]
+    resolve = st.session_state.get("resolve_reminder", False)
+    st.caption("Edit the recipient and driver details as needed, and update the subject or message.")
+    with st.form(f"edit_reminder_{draft['draft_id']}"):
+        email = st.text_input("To", value=draft["email_to"], key=f"reminder_to_{draft['draft_id']}")
+        name = st.text_input("Driver name", value=draft["driver_name"], key=f"reminder_name_{draft['draft_id']}")
+        vehicle = st.text_input("VEH_REGN", value=draft["vehicle"], key=f"reminder_vehicle_{draft['draft_id']}")
+        expiry = st.text_input("Insurance expiry date", value=draft["expiry"], key=f"reminder_expiry_{draft['draft_id']}")
+        subject = st.text_input("Subject", value=draft["subject"], key=f"reminder_subject_{draft['draft_id']}")
+        body = st.text_area("Message", value=draft["body"], height=260, key=f"reminder_body_{draft['draft_id']}")
+        submitted = st.form_submit_button("Resolve" if resolve else "Save changes", type="primary")
+    if submitted:
+        updated = svc.update_reminder_draft(draft["draft_id"], {
+            "email_to": email, "driver_name": name, "vehicle": vehicle,
+            "expiry": expiry, "subject": subject, "body": body,
+        })
+        if updated["issues"]:
+            st.session_state["reminder_feedback"] = (
+                "Changes saved, but these issues still need attention.", "warning")
+        else:
+            st.session_state["reminder_feedback"] = (
+                "Reminder issues resolved." if resolve else "Reminder draft updated.", "success")
+        st.session_state.pop("edit_reminder", None)
+        st.session_state.pop("resolve_reminder", None)
+        st.rerun()
+
+
 @st.cache_resource
 def get_context(root: str | None, run_date: str | None):
     ctx = build_context(root=root, run_date=run_date)
@@ -96,7 +126,7 @@ if st.sidebar.button("Refresh reporting tables", key="refresh"):
     reporting.refresh(ctx)
     st.sidebar.success("Page Refreshed")
 
-tab_queue, tab_case, tab_unmatched, tab_dash = st.tabs(["Queue", "Case review", "Unmatched mail", "Dashboard"])
+tab_queue, tab_case, tab_reminders, tab_dash, tab_unmatched = st.tabs(["Queue", "Case review", "Reminders", "Dashboard", "Unmatched mail"])
 
 # ------------------------------------------------------------------------------------------------------------------------------ queue
 with tab_queue:
@@ -123,13 +153,13 @@ with tab_queue:
     if st.button(f"Bulk de-associate {len(chosen_due)} vehicles", key="bulk_deassociate", disabled=not chosen_due):
         st.session_state["queue_feedback"] = deassociated_message(svc.bulk_deassociate(chosen_due))
         st.rerun()
-    case_choice = st.selectbox("Open a case", [""] + queue["case_id"].tolist(), key="case_choice")
 
 # --------------------------------------------------------------------------------------------------------------------------- case review
 with tab_case:
-    case_id = st.session_state.get("case_choice") or ""
+    case_choice = st.selectbox("Open a case", [""] + queue["case_id"].tolist(), key="case_choice")
+    case_id = case_choice or ""
     if not case_id:
-        st.info("Pick a case in the Queue tab.")
+        st.info("Choose a case from the Queue page's filtered cases.")
     else:
         d = svc.detail(case_id)
         left, right = st.columns([1, 1])
@@ -224,6 +254,20 @@ with tab_unmatched:
 with tab_dash:
     tables = {name: ctx.store.read(table, default=pd.DataFrame()) for name, table in dashboard.TABLES.items()}
     st.caption("Every tile is a SQL view (see dashboard.py) with a pandas twin; numbers here are computed from the same tables.")
+    st.subheader("Pending reminder drafts")
+    pending_drafts = svc.reminder_drafts()
+    if pending_drafts:
+        st.dataframe(pd.DataFrame([{
+            "Reminder": f"D-{draft['offset_days']}" if draft["kind"] == "scheduled" else draft["kind"].replace("_", " ").title(),
+            "VEH_REGN": draft["vehicle"] or "Not identified",
+            "Driver": draft["driver_name"] or "Not identified",
+            "Email": draft["email_to"] or "Not identified",
+            "Expiry": draft["expiry"] or "Not identified",
+            "Issues": ", ".join(draft["issues"]),
+            "Eligible to send": draft["can_send"],
+        } for draft in pending_drafts]), hide_index=True, width="stretch")
+    else:
+        st.info("No pending reminder drafts. Run the daily job to prepare drafts for eligible cases.")
     st.subheader("Open cases")
     g1, g2 = st.columns(2)
     group_by = g1.radio("Group by", dashboard.GROUP_OPTIONS, index=dashboard.GROUP_OPTIONS.index(CFG.get("app.dashboard.default_group_by", DISPLAY_NAME)), horizontal=True, key="dash_group")
@@ -246,3 +290,103 @@ with tab_dash:
             st.info(f"not available yet: {type(err).__name__}")
             continue
         st.dataframe(result, hide_index=True, width="stretch")
+
+# ------------------------------------------------------------------------------------------------------------------------------ reminders
+with tab_reminders:
+    if "reminder_feedback" in st.session_state:
+        message, outcome = st.session_state.pop("reminder_feedback")
+        (st.success if outcome == "success" else st.warning)(message)
+
+    drafts = svc.reminder_drafts()
+    groups = [
+        (f"D-{offset} · {offset} days before expiry", lambda draft, n=offset:
+         draft["kind"] == "scheduled" and draft.get("offset_days") == n
+         and not reminders.is_pending_rollover(draft, ctx.run_date))
+        for offset in dashboard.REMINDER_OFFSETS
+    ]
+
+    def render_reminder_draft(draft):
+        with st.container(border=True):
+            st.markdown(f"**{draft['driver_name'] or 'Name not identified'}** · {draft['vehicle'] or 'VEH_REGN not identified'}")
+            st.caption(f"To: {draft['email_to'] or 'Email not identified'} · Expiry: {draft['expiry'] or 'Not identified'}")
+            if reminders.is_pending_rollover(draft, ctx.run_date):
+                st.caption(f"Pending since {_day(draft['created_at'])}")
+            if draft["issues"]:
+                st.warning("Issue: " + ", ".join(draft["issues"]))
+            elif not draft["can_send"]:
+                st.warning("This case is no longer eligible for a reminder.")
+            edit_col, resolve_col, send_col = st.columns(3)
+            if edit_col.button("Review / edit message", key=f"review_reminder_{draft['draft_id']}"):
+                st.session_state["edit_reminder"] = draft
+                st.session_state["resolve_reminder"] = False
+                st.session_state["open_reminder_dialog"] = True
+            if draft["issues"] and resolve_col.button("Resolve", key=f"resolve_reminder_{draft['draft_id']}"):
+                st.session_state["edit_reminder"] = draft
+                st.session_state["resolve_reminder"] = True
+                st.session_state["open_reminder_dialog"] = True
+            if send_col.button("Send", key=f"send_reminder_{draft['draft_id']}", disabled=not draft["can_send"]):
+                try:
+                    svc.send_reminder(draft["draft_id"])
+                except ValueError as err:
+                    st.error(str(err))
+                else:
+                    st.session_state["reminder_feedback"] = ("Reminder sent.", "success")
+                    st.rerun()
+
+    def render_send_all_button(label, key, group_drafts):
+        eligible = [draft for draft in group_drafts if draft["can_send"]]
+        if not st.button(label, key=key, disabled=not eligible):
+            return
+        for state_key in ("open_reminder_dialog", "edit_reminder", "resolve_reminder"):
+            st.session_state.pop(state_key, None)
+        result = svc.send_all_reminders({draft["draft_id"] for draft in group_drafts})
+        if result["skipped_issues"]:
+            message = "Changes saved, but these issues still need attention."
+            if result["failed"]:
+                message += " Failed: " + "; ".join(
+                    f"{draft_id}: {error}" for draft_id, error in result["failed"]
+                )
+            st.session_state["reminder_feedback"] = (message, "warning")
+        elif result["failed"]:
+            message = f"Sent {result['sent']} reminder(s); skipped {result['skipped_issues']} with issues and "
+            message += f"{result['skipped_ineligible']} no longer eligible. "
+            message += "Failed: " + "; ".join(f"{draft_id}: {error}" for draft_id, error in result["failed"])
+            st.session_state["reminder_feedback"] = (message, "warning")
+        else:
+            message = (f"Sent {result['sent']} reminder(s); skipped {result['skipped_issues']} with issues "
+                       f"and {result['skipped_ineligible']} no longer eligible.")
+            st.session_state["reminder_feedback"] = (message, "success")
+        st.rerun()
+
+    for title, matches in groups:
+        st.subheader(title)
+        group_drafts = [draft for draft in drafts if matches(draft)]
+        if not group_drafts:
+            st.info("No pending drafts.")
+        for draft in group_drafts:
+            render_reminder_draft(draft)
+
+    regular_drafts = [draft for draft in drafts if not reminders.is_pending_rollover(draft, ctx.run_date)]
+    render_send_all_button("Send all", "send_all_reminders", regular_drafts)
+
+    pending_drafts = [draft for draft in drafts if reminders.is_pending_rollover(draft, ctx.run_date)]
+    st.subheader("Pending · Rolled over reminders")
+    if not pending_drafts:
+        st.info("No pending reminders.")
+    for draft in pending_drafts:
+        render_reminder_draft(draft)
+    render_send_all_button("Send all pending", "send_all_pending_reminders", pending_drafts)
+
+    st.subheader("Sent")
+    st.caption(f"Sent on {ctx.run_date.isoformat()}")
+    casebook = ctx.casebook()
+    sent_today = dashboard.sent_reminders_for_day(
+        casebook.events_frame(), pd.DataFrame(casebook.all()), ctx.run_date.isoformat()
+    )
+    if not sent_today.empty:
+        st.dataframe(sent_today, hide_index=True, width="stretch")
+    else:
+        st.info("No reminders sent on this date.")
+
+if st.session_state.pop("open_reminder_dialog", False):
+    _edit_reminder_dialog()

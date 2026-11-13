@@ -10,7 +10,7 @@ from dr10.synthesise_mock_data.test_documents import TEST_DOCUMENTS
 
 def test_setup_loads_the_mock_records_and_emails_the_nine_documents(ctx):
     out = setup(ctx)
-    assert out["fms"]["loaded"] and out["fms"]["vehicles"] == 308 and out["documents"] == {"documents": 9, "delivered": 9} and out["cases"]["fms_query"]["rows"] == 74
+    assert out["fms"]["loaded"] and out["fms"]["vehicles"] == 311 and out["documents"] == {"documents": 9, "delivered": 9} and out["cases"]["fms_query"]["rows"] == 77
     inbox = ctx.mailbox.fetch_new()
     assert len(inbox) == 9 and all(len(m.attachments) == 1 for m in inbox)
     for message, doc in zip(sorted(inbox, key=lambda m: m.message_id), TEST_DOCUMENTS):

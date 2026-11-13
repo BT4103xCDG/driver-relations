@@ -7,6 +7,7 @@ import yaml
 
 from cdg_common.config import Config
 from cdg_common.llm import DatabricksProvider, build_client
+from dr10.app.service import ReviewService
 from dr10.context import build_context
 from dr10.paths import CONFIG_FILE, MOCK_DATA_DIR, PROJECT_DIR, TEST_PACK_DIR
 from helpers import StubLlm, load_vehicles, make_plate, run_day, sent_to
@@ -18,7 +19,10 @@ def test_one_config_file_holds_the_settings_and_the_business_tables():
     assert {"app", "sim", "paths", "llm", "thresholds", "reminder_calendar", "reason_catalog", "templates"} <= set(raw) and "status_codes" not in raw
     cfg = Config.load(extra_dirs=[CONFIG_FILE])
     assert cfg.threshold("min_remaining_days") == 30 and cfg.threshold("report_window_days") == 60 and cfg.threshold("llm_max_chars") == 3500
-    assert [s["offset_days"] for s in cfg.reminder_steps("dr10")] == [30, 21, 14, 7]
+    assert [(s["step"], s["offset_days"], s["action"]) for s in cfg.reminder_steps("dr10")] == [
+        ("reminder_1", 30, "REMIND"), ("reminder_2", 14, "REMIND"),
+        ("reminder_3", 7, "REMIND"), ("call_task", 7, "CALL_TASK"),
+    ]
     assert cfg.reasons()["EXPIRED"]["severity"] == "hard" and cfg.reasons()["EXPIRING_SOON"]["severity"] == "soft" and len(cfg.templates) == 8
     assert not [k for k in cfg.templates if k.endswith("_sms")]
     assert cfg.bucket_boundaries()[1] == (1, "0-1")                                                      # the shared bucket labels still load
@@ -40,11 +44,34 @@ def test_paths_come_from_the_yaml():
     assert MOCK_DATA_DIR == PROJECT_DIR / "mock_data" and (MOCK_DATA_DIR / "fms" / "drivers.csv").exists()
 
 
+def test_mock_fleet_has_reminder_drafts_for_7_14_and_30_days_with_issues(tmp_path):
+    from dr10.ingestion.main import run_fms_query
+    from dr10.ingestion.reminders import run_reminders
+    from dr10.synthesise_mock_data.main import load_mock_fms
+
+    ctx = build_context(root=tmp_path, run_date="2026-11-13", llm=StubLlm())
+    load_mock_fms(ctx)
+    run_fms_query(ctx)
+    run_reminders(ctx)
+
+    drafts = {draft["vehicle"]: draft for draft in ReviewService(ctx, "officer.test").reminder_drafts()}
+    assert {vehicle: drafts[vehicle]["offset_days"] for vehicle in ("SYN9010X", "SYN9011X", "SYN9012X")} == {
+        "SYN9010X": 7, "SYN9011X": 14, "SYN9012X": 30,
+    }
+    assert "Driver email address" in drafts["SYN9010X"]["issues"]
+    assert "Driver name" in drafts["SYN9011X"]["issues"]
+    assert drafts["SYN9012X"]["issues"] == [] and drafts["SYN9012X"]["can_send"]
+    assert ctx.mailbox.outbox() == []
+
+
 def test_the_mailbox_address_and_folders_come_from_the_sim_section(tmp_path):
     ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm())
     veh = make_plate(41)
     load_vehicles(ctx, [dict(veh=veh, expiry="2026-11-10", email="a@example.com")])
     run_day(ctx, "2026-10-25")
+    assert sent_to(ctx, "a@example.com") == []
+    service = ReviewService(ctx, "officer.test")
+    service.send_reminder(service.reminder_drafts()[0]["draft_id"])
     mail = sent_to(ctx, "a@example.com")[0]
     assert mail.from_addr == ctx.config.get("sim.dr_address") == "driver.relations@cdg-sim.example"
     assert (tmp_path / "sim" / "fms_ins.sqlite").exists() and (tmp_path / "sim" / "mailbox" / "mailbox.sqlite").exists()
@@ -60,6 +87,8 @@ def test_changing_the_sim_section_changes_where_and_as_whom_the_simulation_runs(
     ctx = build_context(root=tmp_path / "root", run_date="2026-10-25", llm=StubLlm())
     load_vehicles(ctx, [dict(veh=make_plate(42), expiry="2026-11-10", email="b@example.com")])
     run_day(ctx, "2026-10-25")
+    service = ReviewService(ctx, "officer.test")
+    service.send_reminder(service.reminder_drafts()[0]["draft_id"])
     assert sent_to(ctx, "b@example.com")[0].from_addr == "dr@example.org"
     assert (tmp_path / "root" / "fake_world" / "fms.db").exists() and (tmp_path / "root" / "fake_world" / "inbox" / "mailbox.sqlite").exists()
 

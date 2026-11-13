@@ -61,8 +61,9 @@ def test_dr10_still_knows_and_chases_the_driver_after_de_association(ctx):
     assert ctx.fms.get_driver(VEH)["DRV_NM"] == "ANN TAN" and ctx.fms.vehicles_for_email("ann@example.com") == [VEH]
     assert VEH in set(ctx.fms.get_expiry_report("2026-11-03", 0)["VEH_REGN"])
     before = len(sent_to(ctx, "ann@example.com"))
-    day(ctx, "2026-11-03")                                                      # the weekly overdue reminder still reaches the driver
-    assert len(sent_to(ctx, "ann@example.com")) == before + 1
+    day(ctx, "2026-11-03")                                                      # expired insurance is followed up on the call list, not by email
+    service = ReviewService(ctx, OFFICER)
+    assert service.reminder_drafts() == [] and len(sent_to(ctx, "ann@example.com")) == before
     row = ReviewService(ctx, OFFICER).queue().set_index("VEH_REGN").loc[VEH]
     assert row["DRV_NM"] == "ANN TAN" and row["FMS"] == "de-associated"
 

@@ -34,7 +34,7 @@ def load_vehicles(ctx, rows: list[dict]) -> list[str]:
 
 
 def run_day(ctx, date: str, window: int = 120) -> dict:
-    """One simulated morning: the FMS query opens/refreshes cases, reminders go out."""
+    """One simulated morning: the FMS query opens/refreshes cases and creates reminder drafts."""
     ctx.clock.set_date(pd.Timestamp(date).date())
     ctx.config.tables["thresholds"].loc[ctx.config.tables["thresholds"]["name"] == "report_window_days", "value"] = str(window)
     run_fms_query(ctx)
