@@ -3,7 +3,8 @@
     clear(ctx)       CLEAR        empty everything DR-10 wrote (demo only)
     load_data(ctx)   LOAD         load the mock FMS records, the 74 existing cases and the 9 unread documents (what setup does)
     setup(ctx)       SETUP        load the mock FMS records and the test documents (once; nothing to do on later runs)
-    run_daily(ctx)   DAILY        1. query the FMS API: a JSON list of vehicles whose insurance is expiring / overdue / missing
+    run_daily(ctx)   DAILY        0. finish any officer approval that stopped part-way (actions.reconcile)
+                                  1. query the FMS API: a JSON list of vehicles whose insurance is expiring / overdue / missing
                                   2. open or refresh one case per vehicle; email reminders; cases that need a phone call go on the call list
                                   3. check the PENDING cases: read new driver emails -> OCR -> markdown -> LLM fields -> 5 checks -> route
                                      (drivers whose document was rejected are emailed)
@@ -39,6 +40,7 @@ def load_data(ctx: Context) -> dict[str, Any]:
 
 def run_daily(ctx: Context) -> dict[str, Any]:
     from .app import reporting
+    from .actions.main import reconcile
     from .ocr_extraction.main import extract_pending
     from .ingestion.mail_ingest import ingest_mail
     from .ingestion.main import run_fms_query
@@ -47,6 +49,7 @@ def run_daily(ctx: Context) -> dict[str, Any]:
 
     out: dict[str, Any] = {"run_date": ctx.run_date.isoformat()}
     with ctx.metrics.step(f"daily:{ctx.run_date}", "dr10", "daily"):
+        out["0_reconcile"] = reconcile(ctx)
         out["1_fms_query"] = run_fms_query(ctx)
         out["2_reminders"] = run_reminders(ctx)
         out["3_ingest"] = ingest_mail(ctx)

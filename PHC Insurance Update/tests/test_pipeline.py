@@ -31,7 +31,7 @@ def test_setup_then_daily_then_weekly_is_the_demo_flow(tmp_path):
     setup = pipeline.setup(ctx)
     assert setup["fms"]["loaded"] and setup["documents"]["delivered"] == 9
     daily = pipeline.run_daily(ctx)
-    assert list(daily) == ["run_date", "1_fms_query", "2_reminders", "3_ingest", "3_extract", "3_route", "4_reporting"]
+    assert list(daily) == ["run_date", "0_reconcile", "1_fms_query", "2_reminders", "3_ingest", "3_extract", "3_route", "4_reporting"]
     assert setup["cases"]["fms_query"]["cases"]["created"] == 74 and daily["1_fms_query"]["cases"] == {"created": 0, "refreshed": 74, "superseded": 0}
     assert daily["3_ingest"]["matched"] == 9 and daily["3_route"]["routed"] == 9
     assert daily["3_route"][states.AUTO_VERIFIED] + daily["3_route"][states.NEEDS_REVIEW] + daily["3_route"][states.RESUBMISSION_REQUESTED] == 9

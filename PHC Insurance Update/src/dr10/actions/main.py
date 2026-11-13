@@ -12,6 +12,8 @@ from typing import Any
 import pandas as pd
 
 from cdg_common.adapters import EmailMessage
+from cdg_common.cases import ConcurrentCaseUpdate
+from cdg_common.storage import StoreBusy
 
 from .. import states
 from ..context import Context
@@ -41,7 +43,13 @@ def _notify(ctx: Context, case: dict[str, Any], template: str, **values: Any) ->
 def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | None = None, review_seconds: float | None = None,
             bulk: bool = False) -> dict[str, Any]:
     """Approve a case: record the approval, write the (possibly edited) insurance period to FMS with the document attached,
-    acknowledge the driver, and close the case (or keep it open as INTERIM_COVER for a cover note)."""
+    acknowledge the driver, and close the case (or keep it open as INTERIM_COVER for a cover note).
+
+    It spans three systems (the case book, FMS, the mailbox), so it runs in steps that are each saved before the next starts:
+      1. the approval and what it will write (attrs.pending_approval)   2. FMS, then the case status that matches FMS
+      3. the driver's email and closing the case, and pending_approval is cleared.
+    If it stops part-way, approving again (or the daily run's `reconcile`) finishes the same approval: FMS gets the same values again,
+    and nothing is approved or emailed twice."""
     book = ctx.casebook()
     case = book.get(case_id)
     if case is None:
@@ -61,7 +69,13 @@ def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | No
     if not values["end"] or not values["start"]:
         raise ActionError(f"{case_id}: a start and an end date are required before approval (edit them in)")
     interim = bool(a.get("interim"))
-    approval_id = book.approve(case_id, officer, reason="bulk approval" if bulk else "approved", payload={"edits": corrections, "interim": interim})
+    pending = a.get("pending_approval") or {}
+    if pending.get("doc_key") == a.get("doc_key") and pending.get("values") == values and book.is_approved(pending.get("approval_id")):
+        approval_id = pending["approval_id"]                                  # an approval that stopped part-way: finish it, do not approve twice
+    else:
+        approval_id = book.approve(case_id, officer, reason="bulk approval" if bulk else "approved", payload={"edits": corrections, "interim": interim})
+        book.update(case_id, pending_approval=dict(approval_id=approval_id, doc_key=a.get("doc_key"), values=values, officer=officer,
+                                                   edits=edits or None, bulk=bulk, interim=interim))
     book.flush()                                                              # the FMS adapter checks the audit trail
     veh = case["subject_key"]
     ctx.fms.update_insurance(veh, values["start"], values["end"], values["insurer"], values["policy_no"], approval_id,
@@ -69,27 +83,64 @@ def approve(ctx: Context, case_id: str, officer: str, edits: dict[str, Any] | No
     evidence = a.get("doc_key") and case.get("evidence_uri")
     if evidence and Path(evidence).exists():
         ctx.fms.attach_evidence(veh, f"{veh}_{values['end']}{Path(evidence).suffix}", Path(evidence).read_bytes(), approval_id)
+    if corrections:
+        ctx.store.upsert(CORRECTIONS, pd.DataFrame(corrections), keys=["case_id", "doc_key", "field"])
     book = ctx.casebook()
-    seconds = float(ctx.config.threshold("bulk_approve_seconds_per_case" if bulk else "review_seconds_per_case", 45)) if review_seconds is None else review_seconds
-    ctx.metrics.record(case_id, "dr10", "officer_bulk_approve" if bulk else "officer_review", seconds=0, officer_seconds=seconds, actor=officer)
     if interim:
         book.transition(case_id, states.INTERIM_COVER, actor=officer, reason=f"cover note accepted until {values['end']}", event_type="INTERIM_APPROVED",
                         fms_update_status="INTERIM", fms_update_dt=ctx.clock.now_iso(), interim_end=values["end"], approval_id=approval_id,
                         next_action="AWAIT_OFFICIAL_COI", next_action_date=(ctx.run_date + timedelta(days=int(ctx.config.threshold("cover_note_days", 30)) - 10)).isoformat())
-        sent = _notify(ctx, book.get(case_id), "interim", until=values["end"])
     else:
         book.transition(case_id, states.FMS_UPDATED, actor=officer, reason="FMS updated", event_type="FMS_UPDATED", fms_update_status="UPDATED",
                         fms_update_dt=ctx.clock.now_iso(), approval_id=approval_id)
-        sent = _notify(ctx, book.get(case_id), "ack", start=values["start"], end=values["end"])
-        if book.record_event(case_id, "ACK_SENT", payload=sent, idem_key=f"ack:{case_id}:{approval_id}"):
-            book.update(case_id, ack_sent_at=ctx.clock.now_iso())
-        book.transition(case_id, states.CLOSED, actor=officer, reason="acknowledged", next_action=None, next_action_date=None)
-    book.flush()
-    ctx.metrics.flush()
-    if corrections:
-        ctx.store.append(CORRECTIONS, pd.DataFrame(corrections))
+    book.flush()                                                              # FMS and the case now agree
+    seconds = float(ctx.config.threshold("bulk_approve_seconds_per_case" if bulk else "review_seconds_per_case", 45)) if review_seconds is None else review_seconds
+    sent = _finish_approval(ctx, case_id, officer, seconds, bulk)
     return {"case_id": case_id, "approval_id": approval_id, "interim": interim, "start": values["start"], "end": values["end"], "notified": sent,
             "corrections": len(corrections)}
+
+
+def _finish_approval(ctx: Context, case_id: str, officer: str, officer_seconds: float | None, bulk: bool) -> dict[str, str]:
+    """Step 3 of `approve`: email the driver (once per approval), record the officer's time, close the case unless it is a cover note."""
+    book = ctx.casebook()
+    case = book.get(case_id)
+    pending = case["attrs"].get("pending_approval") or {}
+    approval_id, values, interim = pending.get("approval_id"), pending.get("values") or {}, bool(pending.get("interim"))
+    if officer_seconds is None:
+        officer_seconds = float(ctx.config.threshold("bulk_approve_seconds_per_case" if bulk else "review_seconds_per_case", 45))
+    sent: dict[str, str] = {}
+    if not book.seen(f"ack:{case_id}:{approval_id}"):
+        sent = _notify(ctx, case, "interim", until=values.get("end")) if interim else _notify(ctx, case, "ack", start=values.get("start"), end=values.get("end"))
+        book.record_event(case_id, "INTERIM_SENT" if interim else "ACK_SENT", payload=sent, idem_key=f"ack:{case_id}:{approval_id}")
+        if not interim:
+            book.update(case_id, ack_sent_at=ctx.clock.now_iso())
+        ctx.metrics.record(case_id, "dr10", "officer_bulk_approve" if bulk else "officer_review", seconds=0, officer_seconds=officer_seconds, actor=officer)
+    if not interim and case["status"] == states.FMS_UPDATED:
+        book.transition(case_id, states.CLOSED, actor=officer, reason="acknowledged", next_action=None, next_action_date=None)
+    book.update(case_id, pending_approval=None)
+    book.flush()
+    ctx.metrics.flush()
+    return sent
+
+
+def reconcile(ctx: Context) -> dict[str, int]:
+    """Finish approvals that stopped part-way (the app closed, the compute restarted, a write failed). Run first by the daily job.
+    An approval recorded before FMS was written is completed under the same approval id; one that already updated FMS gets its email
+    and is closed. Nothing is approved, written or emailed twice."""
+    counts = {"finished": 0, "failed": 0}
+    for case in ctx.casebook().all():
+        pending = case["attrs"].get("pending_approval")
+        if not pending:
+            continue
+        try:
+            if case["status"] in APPROVABLE:
+                approve(ctx, case["case_id"], pending["officer"], edits=pending.get("edits"), bulk=bool(pending.get("bulk")))
+            else:
+                _finish_approval(ctx, case["case_id"], pending["officer"], None, bool(pending.get("bulk")))
+            counts["finished"] += 1
+        except Exception:                                                     # noqa: BLE001  (one stuck case must not stop the daily run)
+            counts["failed"] += 1
+    return counts
 
 
 def bulk_approve(ctx: Context, case_ids: list[str], officer: str) -> dict[str, Any]:
@@ -105,7 +156,7 @@ def bulk_approve(ctx: Context, case_ids: list[str], officer: str) -> dict[str, A
             continue
         try:
             done.append(approve(ctx, case_id, officer, bulk=True))
-        except ActionError as err:
+        except (ActionError, ConcurrentCaseUpdate, StoreBusy) as err:              # one case changed meanwhile must not stop the rest
             failed.append((case_id, str(err)))
     return {"approved": len(done), "failed": failed}
 
