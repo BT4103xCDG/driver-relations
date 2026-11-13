@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from cdg_common.adapters import get_client, register, registered
-from cdg_common.cases import CaseBook, IllegalTransition, StateMachine, approval_checker
+from cdg_common.cases import CaseBook, ConcurrentCaseUpdate, IllegalTransition, StateMachine, approval_checker
 from cdg_common.metrics import MetricsLogger, minutes_per_case
 
 MACHINE = StateMachine(
@@ -27,6 +27,60 @@ def test_open_is_idempotent(store, clock):
     assert len(store.require("ops.cases")) == 1
     assert len(store.require("ops.case_events")) == 1          # one CASE_OPENED, never duplicated
     assert b2.get("C1")["expiry_date"] == "2026-11-02"
+
+
+def test_two_books_changing_different_cases_both_keep_their_change(store, clock):
+    seed = book(store, clock)
+    seed.open_case("C1", "V1")
+    seed.open_case("C2", "V2")
+    seed.flush()
+    job, officer = book(store, clock), book(store, clock)                     # e.g. the daily run and an officer's app session
+    job.transition("C1", "REMINDED")
+    officer.transition("C2", "REVIEW")
+    job.flush()
+    officer.flush()                                                           # used to write back its stale copy of C1
+    after = book(store, clock)
+    assert (after.get("C1")["status"], after.get("C2")["status"]) == ("REMINDED", "REVIEW")
+
+
+def test_a_change_to_a_case_someone_else_changed_is_refused_and_nothing_is_written(store, clock):
+    seed = book(store, clock)
+    seed.open_case("C1", "V1")
+    seed.flush()
+    first, second = book(store, clock), book(store, clock)
+    first.transition("C1", "REVIEW")
+    first.flush()
+    second.transition("C1", "REMINDED")
+    events = len(store.require("ops.case_events"))
+    with pytest.raises(ConcurrentCaseUpdate, match="C1"):
+        second.flush()
+    assert book(store, clock).get("C1")["status"] == "REVIEW" and len(store.require("ops.case_events")) == events
+    retry = book(store, clock)                                                # reload and try again: allowed from the new state
+    retry.transition("C1", "CLOSED")
+    retry.flush()
+    assert book(store, clock).get("C1")["status"] == "CLOSED"
+
+
+def test_another_workflows_cases_written_meanwhile_survive_and_event_ids_stay_unique(store, clock):
+    mine = book(store, clock)
+    other = CaseBook(store, "other", MACHINE, clock)                          # DR-13 shares the same tables
+    other.open_case("X1", "D1")
+    other.flush()
+    mine.open_case("C1", "V1")
+    mine.flush()
+    cases, events = store.require("ops.cases"), store.require("ops.case_events")
+    assert set(cases["case_id"]) == {"X1", "C1"} and events["event_id"].is_unique
+
+
+def test_a_book_that_changed_nothing_writes_nothing(store, clock):
+    seed = book(store, clock)
+    seed.open_case("C1", "V1")
+    seed.flush()
+    reader, writer = book(store, clock), book(store, clock)
+    writer.transition("C1", "REVIEW")
+    writer.flush()
+    reader.flush()                                                            # a read-only book must not undo the change
+    assert book(store, clock).get("C1")["status"] == "REVIEW"
 
 
 def test_illegal_transitions_raise(store, clock):
