@@ -19,7 +19,7 @@ def test_one_config_file_holds_the_settings_and_the_business_tables():
     cfg = Config.load(extra_dirs=[CONFIG_FILE])
     assert cfg.threshold("min_remaining_days") == 30 and cfg.threshold("report_window_days") == 60 and cfg.threshold("llm_max_chars") == 3500
     assert [s["offset_days"] for s in cfg.reminder_steps("dr10")] == [30, 21, 14, 7]
-    assert cfg.reasons()["EXPIRED"]["severity"] == "hard" and cfg.reasons()["EXPIRING_SOON"]["severity"] == "soft" and len(cfg.templates) == 8
+    assert cfg.reasons()["EXPIRED"]["severity"] == "hard" and cfg.reasons()["EXPIRING_SOON"]["severity"] == "soft" and len(cfg.templates) == 11
     assert not [k for k in cfg.templates if k.endswith("_sms")]
     assert cfg.bucket_boundaries()[1] == (1, "0-1")                                                      # the shared bucket labels still load
 
