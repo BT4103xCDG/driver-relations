@@ -172,6 +172,26 @@ def test_the_tiles_actually_contain_data_for_this_world(review):
     assert vs.sum() == 6 and ("VALID", "FMS updated") in vs.index                         # the approved vehicle shows its new insurance
 
 
+def test_the_overview_cards_and_charts_agree_with_the_cases(review):
+    reporting.refresh(review)
+    t = tables(review)
+    view = dashboard.overview(t, "2026-10-25")
+    opened = t["gold"][t["gold"]["status"].isin(dashboard.OPEN_SET)]
+    cards = {label: number for label, number, _, _ in view["cards"]}
+    assert cards["Open cases"] == len(opened) == view["statuses"]["Cases"].sum() == view["expiry"]["Cases"].sum()
+    assert cards["Ready for officer"] == int(opened["status"].isin({"AUTO_VERIFIED", "NEEDS_REVIEW"}).sum())
+    assert cards["At risk"] == len(dashboard.run_pandas(next(x for x in dashboard.TILES if x.name == "at_risk"), t, "2026-10-25"))
+    assert list(view["expiry"]["Period"]) == ["Expired", "0–1 days", "2–7 days", "8–14 days", "15–30 days", "31–60 days", "Over 60 days"]
+    assert "AUTO_VERIFIED" not in set(view["statuses"]["Status"]) and set(view["statuses"]["tone"]) <= {"good", "warning", "critical"}
+    assert view["followups"]["Reminders sent"] >= 1 and view["performance"]["Auto-verified"].endswith("%")
+
+
+def test_the_overview_of_an_empty_world_has_zeros_not_errors():
+    view = dashboard.overview({}, "2026-10-25")
+    assert [n for _, n, _, _ in view["cards"]] == [0, 0, 0, 0] and view["statuses"].empty and view["expiry"]["Cases"].sum() == 0
+    assert set(view["performance"].values()) == {None}
+
+
 def test_backlog_snapshots_accumulate_per_day(review):
     review.clock.set_date(date(2026, 10, 26))
     reporting.snapshot(review)
