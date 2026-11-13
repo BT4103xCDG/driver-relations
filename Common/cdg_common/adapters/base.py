@@ -30,6 +30,7 @@ class EmailMessage:
     attachments: list[Attachment] = field(default_factory=list)
     in_reply_to: str | None = None
     direction: str = "in"  # "in" (driver -> DR mailbox) or "out" (DR -> driver)
+    headers: dict[str, str] = field(default_factory=dict)  # raw mail headers when the connector has them (Auto-Submitted, X-Autoreply, ...)
 
 
 @dataclass

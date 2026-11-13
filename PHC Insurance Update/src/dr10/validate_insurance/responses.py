@@ -21,6 +21,16 @@ def driver_reason_text(ctx: Context, reasons: list[str], veh: str, expiry: str |
     return "\n".join(parts) or "- The document could not be accepted. Please send a clear copy of your current certificate of insurance."
 
 
+def send_template(ctx: Context, case: dict[str, Any], template: str, **values: Any) -> dict[str, str]:
+    """Email the case's driver from a config.yml template ({} when there is no usable email)."""
+    veh = case["subject_key"]
+    email = usable_email((ctx.fms.get_driver(veh) or {}).get("EMAIL"))
+    if not email or "NO_EMAIL" in case["exception_codes"]:
+        return {}
+    text = ctx.config.render(template, token=case["case_id"], veh=veh, name=(case["attrs"].get("driver_name") or "driver").title(), **values)
+    return {"email": ctx.mailbox.send(EmailMessage("", ctx.config.get("sim.dr_address"), [email], text["subject"], text["body"], ctx.clock.now_iso()))}
+
+
 def send_resubmission(ctx: Context, case: dict[str, Any], doc_key: str, reasons: list[str], followup: bool = False) -> dict[str, str]:
     """Email the driver. Returns what was sent ({} when there is no usable email: the officer call list covers those drivers)."""
     veh = case["subject_key"]
