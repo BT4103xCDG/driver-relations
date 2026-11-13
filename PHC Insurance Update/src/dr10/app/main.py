@@ -377,16 +377,5 @@ with tab_reminders:
         render_reminder_draft(draft)
     render_send_all_button("Send all pending", "send_all_pending_reminders", pending_drafts)
 
-    st.subheader("Sent")
-    st.caption(f"Sent on {ctx.run_date.isoformat()}")
-    casebook = ctx.casebook()
-    sent_today = dashboard.sent_reminders_for_day(
-        casebook.events_frame(), pd.DataFrame(casebook.all()), ctx.run_date.isoformat()
-    )
-    if not sent_today.empty:
-        st.dataframe(sent_today, hide_index=True, width="stretch")
-    else:
-        st.info("No reminders sent on this date.")
-
 if st.session_state.pop("open_reminder_dialog", False):
     _edit_reminder_dialog()

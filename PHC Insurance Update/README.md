@@ -89,7 +89,7 @@ To start again, delete `.data`. To run all the steps in one command, as the sche
 
 **Expected result:** the daily run should route the nine documents as 3 `AUTO_VERIFIED`, 1 `NEEDS_REVIEW` and 5 `RESUBMISSION_REQUESTED`. See [Known issues](#known-issues) for why `Income.png` can shift this to 3 / 0 / 6.
 
-To see the reminder review examples, use run date `2026-11-13` for setup and the app. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Dashboard and Reminders tabs; missing-email and missing-name issues appear on their individual reminder drafts. The Reminders tab's **Sent** list shows messages sent on the selected run date and their reminder type. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
+To see the reminder review examples, use run date `2026-11-13` for setup and the app. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Dashboard and Reminders tabs; missing-email and missing-name issues appear on their individual reminder drafts. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
 
 ### Simulation demo
 

@@ -18,7 +18,7 @@ python "PHC Insurance Update/scripts/setup.py" --root .data_reminder_demo --date
 CDG_DATA_ROOT=.data_reminder_demo CDG_RUN_DATE=2026-11-13 python -m streamlit run "PHC Insurance Update/src/dr10/app/main.py"
 ```
 
-The Dashboard and Reminders tabs show `SYN9010X` at D-7 with a missing email, `SYN9011X` at D-14 with a missing driver name, and `SYN9012X` as an eligible D-30 draft. Issues appear on the individual reminder drafts; the Reminders tab's **Sent** list tracks reminders sent on the selected run date. If reusing an existing data root, add `--reset` to the setup command to reload the updated mock FMS CSVs, then refresh the app with the same root and date.
+The Dashboard and Reminders tabs show `SYN9010X` at D-7 with a missing email, `SYN9011X` at D-14 with a missing driver name, and `SYN9012X` as an eligible D-30 draft. Issues appear on the individual reminder drafts. If reusing an existing data root, add `--reset` to the setup command to reload the updated mock FMS CSVs, then refresh the app with the same root and date.
 
 ## First time on Databricks
 1. Run `Shared/Common/notebooks/00_setup_unity_catalog.py` (set `CDG_CATALOG` to a catalog you may create, e.g. `workspace` on Free Edition).
