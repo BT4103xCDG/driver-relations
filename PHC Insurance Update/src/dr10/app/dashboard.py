@@ -14,6 +14,8 @@ import pandas as pd
 
 from cdg_common.buckets import DISPLAY_NAME, LABEL_ORDER
 
+from ..ingestion.reminders import pending_reminder_drafts
+
 TABLES = {
     "gold": "dr10.gold_insurance_cases", "routes": "dr10.routes", "docs": "dr10.inbound_docs",
     "events": "ops.case_events", "snapshot": "dr10.daily_snapshot", "fms": "dr10.fms_insurance_policies", "metrics": "ops.run_metrics",
@@ -258,3 +260,62 @@ def run_duckdb(tile: Tile, tables: dict[str, pd.DataFrame], run_date: str) -> pd
     for name, frame in tables.items():
         con.register(name, frame)
     return con.execute(render_sql(tile, {k: k for k in TABLES}, run_date)).df()
+
+
+# ---- the overview at the top of the Dashboard tab (same layout as DR-13's Insights) ----------------------------------------------------------------------
+#: plain names for the statuses, as officers read them; the codes stay the same everywhere else
+STATUS_LABELS = {"NEW": "New", "REMINDED": "Reminded, awaiting document", "DOC_RECEIVED": "Document being checked", "AUTO_VERIFIED": "Ready to approve",
+                 "NEEDS_REVIEW": "Needs officer review", "RESUBMISSION_REQUESTED": "Asked to resend", "INTERIM_COVER": "On a cover note",
+                 "ESCALATED": "On the call list", "FMS_UPDATED": "FMS updated", "CLOSED": "Closed", "SUPERSEDED": "Superseded"}
+#: the tone each status is drawn in: ready for an officer (good), waiting on the driver or the system (warning), needs a person now (critical)
+STATUS_TONES = {"AUTO_VERIFIED": "good", "NEEDS_REVIEW": "good", "ESCALATED": "critical"}
+BUCKET_LABELS = {"EXPIRED": "Expired", "0-1": "0–1 days", "2-7": "2–7 days", "8-14": "8–14 days", "15-30": "15–30 days", "31-60": "31–60 days", ">60": "Over 60 days"}
+BUCKET_TONES = {"EXPIRED": "critical", "0-1": "warning", "2-7": "warning", ">60": "neutral"}
+READY = {"AUTO_VERIFIED", "NEEDS_REVIEW"}
+
+
+def status_label(status: str | None) -> str:
+    return STATUS_LABELS.get(status or "", status or "")
+
+
+def overview(tables: dict[str, pd.DataFrame], run_date: str) -> dict:
+    """The numbers and chart data the Dashboard tab shows first. Pure: tables in, plain values and small frames out."""
+    gold = tables.get("gold", pd.DataFrame())
+    opened = _open(gold) if len(gold) else pd.DataFrame(columns=["status", "bucket", "days_to_expiry"])
+    docs, routes, events = (tables.get(k, pd.DataFrame()) for k in ("docs", "routes", "events"))
+    unmatched = 0
+    if len(routes):
+        unmatched = int((routes["route"] == "UNMATCHED").sum())
+    if len(docs):
+        unmatched += int((docs["status"] == "UNMATCHED").sum())
+    at_risk = len(_t_at_risk(tables, run_date)) if len(gold) else 0
+    escalated = int((opened["status"] == "ESCALATED").sum())
+
+    statuses = opened.groupby("status").size().reset_index(name="Cases") if len(opened) else pd.DataFrame(columns=["status", "Cases"])
+    statuses = statuses.assign(Status=statuses["status"].map(status_label), tone=statuses["status"].map(STATUS_TONES).fillna("warning"))
+    statuses = statuses.sort_values("Cases", ascending=False)[["Status", "Cases", "tone"]].reset_index(drop=True)
+
+    buckets = opened["bucket"].value_counts() if len(opened) else pd.Series(dtype=int)
+    expiry = pd.DataFrame({"Period": [BUCKET_LABELS[b] for b in LABEL_ORDER], "Cases": [int(buckets.get(b, 0)) for b in LABEL_ORDER],
+                           "tone": [BUCKET_TONES.get(b, "info") for b in LABEL_ORDER]})
+
+    kinds = events["event_type"].value_counts() if len(events) else pd.Series(dtype=int)
+    waiting = len(pending_reminder_drafts(events)) if len(events) else 0           # drafts an officer has not sent yet (auto-send off)
+    replies = docs[docs["status"] != "IGNORED_AUTO_REPLY"]["message_id"].nunique() if len(docs) and "message_id" in docs else 0
+    straight = _t_straight_through(tables, run_date).iloc[0] if len(routes) else None
+    sla = _t_sla(tables, run_date).iloc[0] if len(events) else None
+    backlog = _t_backlog(tables, run_date) if len(tables.get("snapshot", pd.DataFrame())) else pd.DataFrame(columns=["snapshot_date", "open_cases"])
+    return {
+        "cards": [("Open cases", len(opened), "Vehicles with a renewal in progress", "info"),
+                  ("Ready for officer", int(opened["status"].isin(READY).sum()), "Auto-verified, or flagged for a review", "good"),
+                  ("Needs attention", escalated + unmatched, f"{escalated} on the call list · {unmatched} unmatched email(s)", "critical"),
+                  ("At risk", at_risk, "7 days or less to expiry, no valid document yet", "warning")],
+        "statuses": statuses,
+        "expiry": expiry,
+        "followups": {"Reminders sent": int(kinds.get("REMINDER_SENT", 0)), "Reminders waiting": waiting, "Asked to resend": int(kinds.get("RESUBMISSION_SENT", 0)),
+                      "Driver emails received": int(replies), "Call tasks created": int(kinds.get("CALL_TASK_CREATED", 0))},
+        "performance": {"Auto-verified": None if straight is None or pd.isna(straight["straight_through_pct"]) else f"{straight['straight_through_pct']:.0f}%",
+                        "Avg days to FMS update": None if sla is None or pd.isna(sla["avg_days"]) else f"{sla['avg_days']:.1f}",
+                        "Within 5-day SLA": None if sla is None or pd.isna(sla["within_5_days_pct"]) else f"{sla['within_5_days_pct']:.0f}%"},
+        "backlog": backlog,
+    }
