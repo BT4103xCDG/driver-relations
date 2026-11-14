@@ -14,6 +14,8 @@ import pandas as pd
 
 from cdg_common.buckets import DISPLAY_NAME, LABEL_ORDER
 
+from ..ingestion.reminders import pending_reminder_drafts
+
 TABLES = {
     "gold": "dr10.gold_insurance_cases", "routes": "dr10.routes", "docs": "dr10.inbound_docs",
     "events": "ops.case_events", "snapshot": "dr10.daily_snapshot", "fms": "dr10.fms_insurance_policies", "metrics": "ops.run_metrics",
@@ -298,6 +300,7 @@ def overview(tables: dict[str, pd.DataFrame], run_date: str) -> dict:
                            "tone": [BUCKET_TONES.get(b, "info") for b in LABEL_ORDER]})
 
     kinds = events["event_type"].value_counts() if len(events) else pd.Series(dtype=int)
+    waiting = len(pending_reminder_drafts(events)) if len(events) else 0           # drafts an officer has not sent yet (auto-send off)
     replies = docs[docs["status"] != "IGNORED_AUTO_REPLY"]["message_id"].nunique() if len(docs) and "message_id" in docs else 0
     straight = _t_straight_through(tables, run_date).iloc[0] if len(routes) else None
     sla = _t_sla(tables, run_date).iloc[0] if len(events) else None
@@ -309,7 +312,7 @@ def overview(tables: dict[str, pd.DataFrame], run_date: str) -> dict:
                   ("At risk", at_risk, "7 days or less to expiry, no valid document yet", "warning")],
         "statuses": statuses,
         "expiry": expiry,
-        "followups": {"Reminders sent": int(kinds.get("REMINDER_SENT", 0)), "Asked to resend": int(kinds.get("RESUBMISSION_SENT", 0)),
+        "followups": {"Reminders sent": int(kinds.get("REMINDER_SENT", 0)), "Reminders waiting": waiting, "Asked to resend": int(kinds.get("RESUBMISSION_SENT", 0)),
                       "Driver emails received": int(replies), "Call tasks created": int(kinds.get("CALL_TASK_CREATED", 0))},
         "performance": {"Auto-verified": None if straight is None or pd.isna(straight["straight_through_pct"]) else f"{straight['straight_through_pct']:.0f}%",
                         "Avg days to FMS update": None if sla is None or pd.isna(sla["avg_days"]) else f"{sla['avg_days']:.1f}",
