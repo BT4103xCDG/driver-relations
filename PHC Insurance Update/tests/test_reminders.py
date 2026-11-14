@@ -188,6 +188,44 @@ def test_send_all_skips_reminders_with_issues(ctx):
     assert len(remaining) == 1 and remaining[0]["issues"] == ["Driver email address"]
 
 
+def test_enabling_automatic_reminders_sends_valid_pending_drafts_only(ctx):
+    good, missing_email = make_plate(803), make_plate(804)
+    load_vehicles(ctx, [
+        dict(veh=good, name="GOOD DRIVER", expiry="2026-12-01", email="good@example.com"),
+        dict(veh=missing_email, name="NO EMAIL DRIVER", expiry="2026-12-01", email=None),
+    ])
+    run_day(ctx, "2026-11-01")
+    service = ReviewService(ctx, "officer.test")
+    assert len(service.reminder_drafts()) == 2 and ctx.mailbox.outbox() == []
+
+    result = service.set_automatic_reminders(True)
+
+    assert service.automatic_reminders_enabled()
+    assert result == {"sent": 1, "skipped_issues": 1, "skipped_ineligible": 0, "failed": []}
+    assert [message.to_addrs for message in ctx.mailbox.outbox()] == [["good@example.com"]]
+    pending = service.reminder_drafts()
+    assert len(pending) == 1 and pending[0]["vehicle"] == missing_email
+    assert pending[0]["issues"] == ["Driver email address"]
+
+
+def test_enabled_automatic_reminders_send_d30_d14_and_d7_during_daily_runs(ctx):
+    load_vehicles(ctx, [dict(veh=VEH, expiry="2026-12-31", email="ann@example.com")])
+    service = ReviewService(ctx, "officer.test")
+    assert service.set_automatic_reminders(True) == {
+        "sent": 0, "skipped_issues": 0, "skipped_ineligible": 0, "failed": [],
+    }
+
+    for day in ("2026-12-01", "2026-12-17", "2026-12-24"):
+        run_day(ctx, day)
+
+    messages = sent_to(ctx, "ann@example.com")
+    assert len(messages) == 3
+    events = ctx.store.require("ops.case_events")
+    sent = events[events.event_type == "REMINDER_SENT"]
+    assert [json.loads(payload)["offset_days"] for payload in sent.payload] == [30, 14, 7]
+    assert service.reminder_drafts() == []
+
+
 def test_draft_issue_detection_covers_missing_email_name_vehicle_and_expiry(ctx):
     from dr10.ingestion.reminders import _draft
 

@@ -1,6 +1,6 @@
 # DR-10: PHC insurance update
 
-Automates the renewal of private-hire car (PHC) insurance records. It finds vehicles whose insurance is expiring, overdue or missing, prepares reminder drafts only for identifiable insurance expiring within 30, 14, or 7 days, reads the documents drivers send back, and prepares each case for an officer to approve. Overdue and uninsured cases go to an officer's call list instead of receiving reminders. Only an officer approval can write to FMS.
+Automates the renewal of private-hire car (PHC) insurance records. It finds vehicles whose insurance is expiring, overdue or missing, prepares reminders for identifiable insurance expiring within 30, 14, or 7 days, reads the documents drivers send back, and prepares each case for an officer to approve. Officers can enable automatic delivery in the Reminders tab; valid pending reminders are sent when enabled, while reminders with issues stay flagged for review. Overdue and uninsured cases go to an officer's call list instead of receiving reminders. Only an officer approval can write to FMS.
 
 FMS and the mailbox are simulated. The OCR and the LLM are real.
 
@@ -89,7 +89,7 @@ To start again, delete `.data`. To run all the steps in one command, as the sche
 
 **Expected result:** the daily run should route the nine documents as 3 `AUTO_VERIFIED`, 1 `NEEDS_REVIEW` and 5 `RESUBMISSION_REQUESTED`. See [Known issues](#known-issues) for why `Income.png` can shift this to 3 / 0 / 6.
 
-To see the reminder review examples, use run date `2026-11-13` for setup and the app. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Dashboard and Reminders tabs; missing-email and missing-name issues appear on their individual reminder drafts. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
+To see the reminder review examples, use run date `2026-11-13` for setup and the app. Automatic delivery is off by default and can be enabled in the Reminders tab. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Reminders tab; missing-email and missing-name issues appear on their individual reminder drafts and are not sent automatically. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
 
 ### Simulation demo
 

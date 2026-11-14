@@ -10,6 +10,8 @@ import json
 from datetime import date
 from typing import Any
 
+import pandas as pd
+
 from cdg_common.adapters import EmailMessage
 from cdg_common.buckets import days_to_expiry
 
@@ -18,6 +20,8 @@ from ..context import Context
 
 ELIGIBLE = {states.NEW, states.REMINDED, states.ESCALATED}
 REMINDER_OFFSETS = (30, 14, 7)
+SETTINGS_TABLE = "ops.reminder_settings"
+SETTINGS_COLUMNS = ["workflow", "automatic_enabled", "updated_at", "updated_by"]
 
 
 def usable_email(value: Any) -> str | None:
@@ -55,6 +59,51 @@ def _draft_issues(draft: dict[str, Any]) -> list[str]:
 
 def _is_scheduled_draft(draft: dict[str, Any]) -> bool:
     return draft.get("kind") == "scheduled" and draft.get("offset_days") in REMINDER_OFFSETS
+
+
+def ensure_automation_setting(ctx: Context) -> None:
+    """Create the default-off setting when the workflow is first set up."""
+    settings = ctx.store.read(SETTINGS_TABLE)
+    if settings is not None and not settings.empty and (settings["workflow"] == "dr10").any():
+        return
+    initial = pd.DataFrame([{
+        "workflow": "dr10", "automatic_enabled": False,
+        "updated_at": ctx.clock.now_iso(), "updated_by": "system",
+    }], columns=SETTINGS_COLUMNS)
+    if settings is not None and not settings.empty:
+        initial = pd.concat([settings, initial], ignore_index=True)
+    ctx.store.write(SETTINGS_TABLE, initial)
+
+
+def automatic_reminders_enabled(ctx: Context) -> bool:
+    settings = ctx.store.read(SETTINGS_TABLE)
+    if settings is None or settings.empty:
+        return False
+    row = settings[settings["workflow"] == "dr10"]
+    if row.empty:
+        return False
+    value = row.iloc[-1]["automatic_enabled"]
+    if isinstance(value, str):
+        if value.lower() not in {"true", "false"}:
+            raise ValueError(f"Invalid automatic reminder setting: {value}")
+        return value.lower() == "true"
+    if value not in (True, False, 0, 1):
+        raise ValueError(f"Invalid automatic reminder setting: {value}")
+    return bool(value)
+
+
+def set_automatic_reminders(ctx: Context, enabled: bool, officer: str) -> bool:
+    """Persist the app-level setting and return its previous value."""
+    previous = automatic_reminders_enabled(ctx)
+    ensure_automation_setting(ctx)
+    settings = ctx.store.read(SETTINGS_TABLE)
+    other_workflows = settings[settings["workflow"] != "dr10"] if settings is not None else pd.DataFrame(columns=SETTINGS_COLUMNS)
+    updated = pd.DataFrame([{
+        "workflow": "dr10", "automatic_enabled": enabled,
+        "updated_at": ctx.clock.now_iso(), "updated_by": officer,
+    }], columns=SETTINGS_COLUMNS)
+    ctx.store.write(SETTINGS_TABLE, pd.concat([other_workflows, updated], ignore_index=True))
+    return previous
 
 
 def is_pending_rollover(draft: dict[str, Any], run_date: date) -> bool:
@@ -167,6 +216,8 @@ def send_reminder(ctx: Context, officer: str, draft_id: str) -> dict[str, Any]:
     ))
     payload = {
         "draft_id": draft_id, "kind": draft["kind"], "email_to": email, "message_id": message_id,
+        "driver_name": draft.get("driver_name", ""), "vehicle": draft.get("vehicle", ""),
+        "expiry": draft.get("expiry", ""),
     }
     if draft.get("offset_days") is not None:
         payload["offset_days"] = draft["offset_days"]
@@ -180,13 +231,17 @@ def send_reminder(ctx: Context, officer: str, draft_id: str) -> dict[str, Any]:
 
 def send_all_reminders(ctx: Context, officer: str, draft_ids: set[str] | None = None) -> dict[str, Any]:
     """Send only issue-free drafts whose cases are still eligible."""
-    drafts = pending_reminder_drafts(ctx.casebook().events_frame())
+    book = ctx.casebook()
+    drafts = pending_reminder_drafts(book.events_frame())
     if draft_ids is not None:
         drafts = [draft for draft in drafts if draft["draft_id"] in draft_ids]
     result = {"sent": 0, "skipped_issues": 0, "skipped_ineligible": 0, "failed": []}
     for draft in drafts:
         if draft["issues"]:
             result["skipped_issues"] += 1
+            continue
+        if not can_send_reminder(draft, book.get(draft["case_id"]), ctx.run_date):
+            result["skipped_ineligible"] += 1
             continue
         try:
             send_reminder(ctx, officer, draft["draft_id"])
@@ -273,4 +328,9 @@ def run_reminders(ctx: Context) -> dict[str, int]:
             counts["call_tasks"] += int(_call_task(ctx, book, case, reason))
     book.flush()
     ctx.metrics.flush()
+    if automatic_reminders_enabled(ctx):
+        result = send_all_reminders(ctx, "system")
+        if result["failed"]:
+            failures = "; ".join(f"{draft_id}: {error}" for draft_id, error in result["failed"])
+            raise RuntimeError(f"Automatic reminder delivery failed: {failures}")
     return counts

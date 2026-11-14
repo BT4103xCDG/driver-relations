@@ -34,18 +34,24 @@ def _mapping(value: Any) -> dict[str, Any]:
     return {}
 
 
-def sent_reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) -> pd.DataFrame:
-    """Return all reminders sent on a date, labeled by scheduled offset or reminder kind."""
+def sent_reminders_in_range(events: pd.DataFrame, cases: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
+    """Return reminders sent between two inclusive dates, labeled by offset or reminder kind."""
     if events.empty:
         return pd.DataFrame(columns=SENT_REMINDER_COLUMNS)
 
-    sent = events[(events["event_type"] == "REMINDER_SENT") & events["ts"].astype(str).str[:10].eq(day)].copy()
+    sent_dates = events["ts"].astype(str).str[:10]
+    sent = events[
+        (events["event_type"] == "REMINDER_SENT") & sent_dates.between(start, end, inclusive="both")
+    ].copy()
     if sent.empty:
         return pd.DataFrame(columns=SENT_REMINDER_COLUMNS)
     sent["payload_data"] = sent["payload"].map(_mapping)
     sent["offset_days"] = sent["payload_data"].map(lambda payload: payload.get("offset_days"))
     sent["email_to"] = sent["payload_data"].map(lambda payload: payload.get("email_to", ""))
     sent["kind"] = sent["payload_data"].map(lambda payload: payload.get("kind", ""))
+    sent["driver_name"] = sent["payload_data"].map(lambda payload: payload.get("driver_name"))
+    sent["vehicle"] = sent["payload_data"].map(lambda payload: payload.get("vehicle"))
+    sent["expiry"] = sent["payload_data"].map(lambda payload: payload.get("expiry"))
     sent["offset_days"] = pd.to_numeric(sent["offset_days"], errors="coerce")
 
     def reminder_label(row: pd.Series) -> str:
@@ -59,15 +65,23 @@ def sent_reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) 
     case_columns = ["case_id", "subject_key", "expiry_date", "attrs"]
     case_data = cases[case_columns].copy() if not cases.empty else pd.DataFrame(columns=case_columns)
     attrs = case_data["attrs"].map(_mapping)
-    case_data["driver_name"] = attrs.map(lambda value: value.get("driver_name", ""))
+    case_data["case_driver_name"] = attrs.map(lambda value: value.get("driver_name", ""))
+    sent = sent.merge(case_data, on="case_id", how="left")
+    sent["driver_name"] = sent["driver_name"].fillna(sent["case_driver_name"])
+    sent["vehicle"] = sent["vehicle"].fillna(sent["subject_key"])
+    sent["expiry"] = sent["expiry"].fillna(sent["expiry_date"])
     return (
-        sent.merge(case_data, on="case_id", how="left")
-        .rename(columns={"ts": "Sent at", "case_id": "Case", "subject_key": "Vehicle", "driver_name": "Driver",
-                         "email_to": "Email", "expiry_date": "Expiry"})
+        sent.rename(columns={"ts": "Sent at", "case_id": "Case", "vehicle": "Vehicle", "driver_name": "Driver",
+                             "email_to": "Email", "expiry": "Expiry"})
         .reindex(columns=SENT_REMINDER_COLUMNS)
         .sort_values(["Sent at", "Vehicle"], na_position="last")
         .reset_index(drop=True)
     )
+
+
+def sent_reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) -> pd.DataFrame:
+    """Return all reminders sent on a date, labeled by scheduled offset or reminder kind."""
+    return sent_reminders_in_range(events, cases, day, day)
 
 
 def reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) -> dict[int, pd.DataFrame]:

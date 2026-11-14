@@ -229,6 +229,36 @@ def test_sent_reminders_for_day_includes_scheduled_and_special_reminders():
     assert sent["Email"].tolist() == ["a@example.com", "b@example.com", "c@example.com"]
 
 
+def test_sent_reminders_in_range_filters_inclusive_dates_and_uses_sent_details():
+    events = pd.DataFrame([
+        {"ts": "2026-11-01T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-legacy",
+         "payload": {"kind": "scheduled", "offset_days": 30, "email_to": "old@example.com"}},
+        {"ts": "2026-11-02T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-legacy",
+         "payload": {"kind": "scheduled", "offset_days": 14, "email_to": "legacy@example.com"}},
+        {"ts": "2026-11-08T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-edited",
+         "payload": {
+             "kind": "scheduled", "offset_days": 7, "email_to": "edited@example.com",
+             "driver_name": "Edited Name", "vehicle": "SENT-PLATE", "expiry": "2027-01-08",
+         }},
+        {"ts": "2026-11-09T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-edited",
+         "payload": {"kind": "scheduled", "offset_days": 7, "email_to": "later@example.com"}},
+    ])
+    cases = pd.DataFrame([
+        {"case_id": "case-legacy", "subject_key": "LEGACY-PLATE", "expiry_date": "2026-12-01",
+         "attrs": {"driver_name": "Legacy Name"}},
+        {"case_id": "case-edited", "subject_key": "CASE-PLATE", "expiry_date": "2026-12-01",
+         "attrs": {"driver_name": "Case Name"}},
+    ])
+
+    sent = dashboard.sent_reminders_in_range(events, cases, "2026-11-02", "2026-11-08")
+
+    assert sent["Driver"].tolist() == ["Legacy Name", "Edited Name"]
+    assert sent["Vehicle"].tolist() == ["LEGACY-PLATE", "SENT-PLATE"]
+    assert sent["Email"].tolist() == ["legacy@example.com", "edited@example.com"]
+    assert sent["Expiry"].tolist() == ["2026-12-01", "2027-01-08"]
+    assert sent["Reminder"].tolist() == ["D-14", "D-7"]
+
+
 def test_backlog_snapshots_accumulate_per_day(review):
     review.clock.set_date(date(2026, 10, 26))
     reporting.snapshot(review)
@@ -317,6 +347,41 @@ def test_send_all_does_not_open_the_reminder_dialog(tmp_path, monkeypatch):
 
     assert not at.exception, [str(e.value) for e in at.exception]
     assert not any(item.key == f"reminder_to_{draft['draft_id']}" for item in at.text_input)
+
+
+def test_automatic_reminder_toggle_sends_valid_pending_drafts(tmp_path, monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(st, "dataframe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "bar_chart", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "image", lambda *args, **kwargs: None)
+    ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm())
+    valid, issue = make_plate(605), make_plate(606)
+    load_vehicles(ctx, [
+        dict(veh=valid, name="VALID DRIVER", expiry="2026-11-24", email="valid@example.com"),
+        dict(veh=issue, name="MISSING EMAIL", expiry="2026-11-24", email=None),
+    ])
+    run_day(ctx, "2026-10-25")
+
+    monkeypatch.setenv("CDG_DATA_ROOT", str(ctx.root))
+    monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
+    app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+    drafts = ReviewService(ctx, OFFICER).reminder_drafts()
+    valid_draft = next(draft for draft in drafts if draft["vehicle"] == valid)
+    issue_draft = next(draft for draft in drafts if draft["vehicle"] == issue)
+    assert not any(button.label == "Resolve" for button in at.button)
+    assert not at.button(key=f"send_reminder_{valid_draft['draft_id']}").disabled
+    assert at.button(key=f"send_reminder_{issue_draft['draft_id']}").disabled
+    at.toggle(key="automatic_reminders_toggle").set_value(True).run()
+
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert len(sent_to(ctx, "valid@example.com")) == 1
+    assert len(ctx.mailbox.outbox()) == 1
+    assert len(ReviewService(ctx, OFFICER).reminder_drafts()) == 1
+    assert ReviewService(ctx, OFFICER).reminder_drafts()[0]["issues"] == ["Driver email address"]
 
 
 def test_bulk_reminder_buttons_only_send_their_own_group(tmp_path, monkeypatch):

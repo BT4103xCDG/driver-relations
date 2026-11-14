@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -80,7 +81,6 @@ st.set_page_config(page_title=CFG.get("app.page_title", "DR-10 PHC insurance rev
 @st.dialog("Edit reminder draft")
 def _edit_reminder_dialog():
     draft = st.session_state["edit_reminder"]
-    resolve = st.session_state.get("resolve_reminder", False)
     st.caption("Edit the recipient and driver details as needed, and update the subject or message.")
     with st.form(f"edit_reminder_{draft['draft_id']}"):
         email = st.text_input("To", value=draft["email_to"], key=f"reminder_to_{draft['draft_id']}")
@@ -89,7 +89,7 @@ def _edit_reminder_dialog():
         expiry = st.text_input("Insurance expiry date", value=draft["expiry"], key=f"reminder_expiry_{draft['draft_id']}")
         subject = st.text_input("Subject", value=draft["subject"], key=f"reminder_subject_{draft['draft_id']}")
         body = st.text_area("Message", value=draft["body"], height=260, key=f"reminder_body_{draft['draft_id']}")
-        submitted = st.form_submit_button("Resolve" if resolve else "Save changes", type="primary")
+        submitted = st.form_submit_button("Save changes", type="primary")
     if submitted:
         updated = svc.update_reminder_draft(draft["draft_id"], {
             "email_to": email, "driver_name": name, "vehicle": vehicle,
@@ -99,10 +99,8 @@ def _edit_reminder_dialog():
             st.session_state["reminder_feedback"] = (
                 "Changes saved, but these issues still need attention.", "warning")
         else:
-            st.session_state["reminder_feedback"] = (
-                "Reminder issues resolved." if resolve else "Reminder draft updated.", "success")
+            st.session_state["reminder_feedback"] = ("Reminder draft updated.", "success")
         st.session_state.pop("edit_reminder", None)
-        st.session_state.pop("resolve_reminder", None)
         st.rerun()
 
 
@@ -254,20 +252,6 @@ with tab_unmatched:
 with tab_dash:
     tables = {name: ctx.store.read(table, default=pd.DataFrame()) for name, table in dashboard.TABLES.items()}
     st.caption("Every tile is a SQL view (see dashboard.py) with a pandas twin; numbers here are computed from the same tables.")
-    st.subheader("Pending reminder drafts")
-    pending_drafts = svc.reminder_drafts()
-    if pending_drafts:
-        st.dataframe(pd.DataFrame([{
-            "Reminder": f"D-{draft['offset_days']}" if draft["kind"] == "scheduled" else draft["kind"].replace("_", " ").title(),
-            "VEH_REGN": draft["vehicle"] or "Not identified",
-            "Driver": draft["driver_name"] or "Not identified",
-            "Email": draft["email_to"] or "Not identified",
-            "Expiry": draft["expiry"] or "Not identified",
-            "Issues": ", ".join(draft["issues"]),
-            "Eligible to send": draft["can_send"],
-        } for draft in pending_drafts]), hide_index=True, width="stretch")
-    else:
-        st.info("No pending reminder drafts. Run the daily job to prepare drafts for eligible cases.")
     st.subheader("Open cases")
     g1, g2 = st.columns(2)
     group_by = g1.radio("Group by", dashboard.GROUP_OPTIONS, index=dashboard.GROUP_OPTIONS.index(CFG.get("app.dashboard.default_group_by", DISPLAY_NAME)), horizontal=True, key="dash_group")
@@ -293,6 +277,31 @@ with tab_dash:
 
 # ------------------------------------------------------------------------------------------------------------------------------ reminders
 with tab_reminders:
+    def automatic_reminders_changed():
+        enabled = st.session_state["automatic_reminders_toggle"]
+        result = svc.set_automatic_reminders(enabled)
+        if not enabled:
+            st.session_state["reminder_feedback"] = ("Automatic reminders turned off.", "success")
+            return
+        if result is None:
+            return
+        message = (f"Sent {result['sent']} reminder(s); skipped {result['skipped_issues']} with issues "
+                   f"and {result['skipped_ineligible']} no longer eligible.")
+        outcome = "warning" if result["skipped_issues"] or result["failed"] else "success"
+        if result["failed"]:
+            message += " Failed: " + "; ".join(
+                f"{draft_id}: {error}" for draft_id, error in result["failed"]
+            )
+        st.session_state["reminder_feedback"] = (message, outcome)
+
+    st.toggle(
+        "Automatically send out reminders",
+        value=svc.automatic_reminders_enabled(),
+        key="automatic_reminders_toggle",
+        on_change=automatic_reminders_changed,
+    )
+    st.caption("When enabled, eligible D-30, D-14 and D-7 reminders are sent automatically. Drafts with issues stay pending for review.")
+
     if "reminder_feedback" in st.session_state:
         message, outcome = st.session_state.pop("reminder_feedback")
         (st.success if outcome == "success" else st.warning)(message)
@@ -315,16 +324,11 @@ with tab_reminders:
                 st.warning("Issue: " + ", ".join(draft["issues"]))
             elif not draft["can_send"]:
                 st.warning("This case is no longer eligible for a reminder.")
-            edit_col, resolve_col, send_col = st.columns(3)
+            edit_col, send_col = st.columns(2)
             if edit_col.button("Review / edit message", key=f"review_reminder_{draft['draft_id']}"):
                 st.session_state["edit_reminder"] = draft
-                st.session_state["resolve_reminder"] = False
                 st.session_state["open_reminder_dialog"] = True
-            if draft["issues"] and resolve_col.button("Resolve", key=f"resolve_reminder_{draft['draft_id']}"):
-                st.session_state["edit_reminder"] = draft
-                st.session_state["resolve_reminder"] = True
-                st.session_state["open_reminder_dialog"] = True
-            if send_col.button("Send", key=f"send_reminder_{draft['draft_id']}", disabled=not draft["can_send"]):
+            if send_col.button("Send", key=f"send_reminder_{draft['draft_id']}", disabled=bool(draft["issues"])):
                 try:
                     svc.send_reminder(draft["draft_id"])
                 except ValueError as err:
@@ -337,7 +341,7 @@ with tab_reminders:
         eligible = [draft for draft in group_drafts if draft["can_send"]]
         if not st.button(label, key=key, disabled=not eligible):
             return
-        for state_key in ("open_reminder_dialog", "edit_reminder", "resolve_reminder"):
+        for state_key in ("open_reminder_dialog", "edit_reminder"):
             st.session_state.pop(state_key, None)
         result = svc.send_all_reminders({draft["draft_id"] for draft in group_drafts})
         if result["skipped_issues"]:
@@ -376,6 +380,39 @@ with tab_reminders:
     for draft in pending_drafts:
         render_reminder_draft(draft)
     render_send_all_button("Send all pending", "send_all_pending_reminders", pending_drafts)
+
+    st.subheader("Log")
+    period = st.radio(
+        "Show reminders sent in the last",
+        [7, 14, 30],
+        format_func=lambda days: f"{days} days",
+        horizontal=True,
+        key="sent_reminders_period",
+    )
+    book = ctx.casebook()
+    sent = dashboard.sent_reminders_in_range(
+        book.events_frame(),
+        book.to_frame(),
+        (ctx.run_date - timedelta(days=period - 1)).isoformat(),
+        ctx.run_date.isoformat(),
+    )
+    if sent.empty:
+        st.info(f"No reminders were sent in the last {period} days.")
+    else:
+        sent = sent.rename(columns={
+            "Driver": "Name",
+            "Vehicle": "Vehicle registration number",
+            "Expiry": "Insurance expiry date",
+            "Reminder": "Reminder type",
+        })
+        st.dataframe(
+            sent[[
+                "Sent at", "Name", "Vehicle registration number", "Email",
+                "Insurance expiry date", "Reminder type",
+            ]],
+            hide_index=True,
+            width="stretch",
+        )
 
 if st.session_state.pop("open_reminder_dialog", False):
     _edit_reminder_dialog()

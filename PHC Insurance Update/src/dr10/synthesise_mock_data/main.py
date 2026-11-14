@@ -80,6 +80,9 @@ def clear(ctx: Context) -> dict[str, Any]:
         if ctx.store.exists(f"dr10.{name}"):
             ctx.store.delete_where(f"dr10.{name}")
             cleared.append(f"dr10.{name}")
+    if ctx.store.exists("ops.reminder_settings"):
+        ctx.store.delete_where("ops.reminder_settings", "workflow", "dr10")
+        cleared.append("ops.reminder_settings")
     for name in SHARED_TABLES:
         if ctx.store.exists(f"ops.{name}"):
             ctx.store.delete_where(f"ops.{name}", "workflow", WORKFLOW)
@@ -92,4 +95,6 @@ def clear(ctx: Context) -> dict[str, Any]:
 
 
 def setup(ctx: Context, reset: bool = False) -> dict[str, Any]:
+    from ..ingestion.reminders import ensure_automation_setting
+    ensure_automation_setting(ctx)
     return load_data(ctx, reset)

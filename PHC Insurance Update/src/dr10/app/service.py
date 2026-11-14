@@ -232,3 +232,13 @@ class ReviewService:
     def send_all_reminders(self, draft_ids: set[str] | None = None) -> dict[str, Any]:
         """Send eligible reminder drafts; drafts with unresolved issues are skipped."""
         return reminders.send_all_reminders(self.ctx, self.officer, draft_ids)
+
+    def automatic_reminders_enabled(self) -> bool:
+        return reminders.automatic_reminders_enabled(self.ctx)
+
+    def set_automatic_reminders(self, enabled: bool) -> dict[str, Any] | None:
+        """Persist automatic sending; enabling it immediately sends eligible pending drafts."""
+        was_enabled = reminders.set_automatic_reminders(self.ctx, enabled, self.officer)
+        if enabled and not was_enabled:
+            return reminders.send_all_reminders(self.ctx, "system")
+        return None
