@@ -70,11 +70,13 @@ with trace_page() as interaction:
         from dr13.delta_state import Warehouse
         target = Warehouse.from_environment(runtime.config)
         try:
-            with st.spinner(f"Restoring saved DR-13 data from {target.namespace}..."):
+            with st.spinner("Loading saved data..."):
                 app_state = delta_state(str(runtime.root), target.catalog, target.schema)
         except Exception as error:
-            st.error(f"Could not restore saved data from {target.namespace}: {error}")
-            st.info("Nothing was seeded or overwritten. Check the app's warehouse and schema permissions, then reload.")
+            # Storage details are for the app owner (the app log), not for officers.
+            print(f"DR13 storage | could not restore from {target.namespace}: {error!r}. Nothing was seeded or overwritten; "
+                  "check the warehouse and schema permissions.", flush=True)
+            st.error("The app could not load its saved data. Please contact the app owner.")
             st.stop()
 
     @st.cache_resource
@@ -86,24 +88,13 @@ with trace_page() as interaction:
     if storage_connection:
         import json
         warehouse_resource(json.dumps(storage_connection,sort_keys=True))
-        st.caption(f"Storage: Databricks · {storage_connection['catalog']}.{storage_connection['schema']}")
-        if prepared_mode:
-            st.caption("Simulated FMS: local · Cases and results: Databricks · Verification results are prepared automatically when needed.")
-            st.caption("Loaded results are cached for 5 minutes. Refresh worklist fetches changes made elsewhere; your saves invalidate affected data immediately.")
-        else:
-            st.caption("Loaded data is cached in memory for up to 5 minutes. Refresh worklist fetches current data; saves go directly to Databricks.")
     elif app_state:
-        backup = f"last saved {app_state.last_backup[11:19]}" if app_state.last_backup else "no changes to save yet"
-        st.caption(f"Storage: Databricks App disk · mirrored to Delta tables in {app_state.warehouse.namespace} "
-                   f"every few seconds ({backup})")
-        for warning in app_state.warnings:
-            st.warning(warning)
-        if app_state.superseded:
-            st.error(app_state.last_error)
-        elif app_state.last_error:
-            st.warning(f"Latest Delta mirror failed and will be retried: {app_state.last_error}")
-    else:
-        st.caption("Storage: local files on this computer")
+        # Delta mirror problems go to the app log for the app owner, once per message, not to officers' screens.
+        reported = app_state.__dict__.setdefault("reported", set())
+        for message in [*app_state.warnings, *([app_state.last_error] if app_state.last_error else [])]:
+            if message not in reported:
+                reported.add(message)
+                print(f"DR13 storage | {'stopped saving: ' if app_state.superseded else ''}{message}", flush=True)
 
     with st.sidebar:
         st.header("Worklist settings")
@@ -130,14 +121,14 @@ with trace_page() as interaction:
     data_root = runtime.root
     scenario_database = data_root / "analytics" / "demo_scenarios.sqlite3"
     try:
-        with st.spinner("Loading FMS records from Databricks..." if storage_connection and not prepared_mode else "Loading FMS records..."):
+        with st.spinner("Loading FMS records..."):
             # Processing always covers the full horizon; the sidebar period only filters what is shown.
             records, worklist, missing_expiry = prepare_fms_worklist(
                 PROJECT_ROOT, today, HORIZON, entities, data_root=data_root)
     except (KeyError, RuntimeError, ValueError, OSError) as error:
         if storage_connection:
-            st.error(f"Could not read Databricks FMS records: {error}")
-            st.info("Check the terminal connection and warehouse status, then press Refresh worklist. Your saved data has not been replaced.")
+            print(f"DR13 storage | could not read FMS records from Databricks: {error!r}", flush=True)
+            st.error("The app could not load FMS records. Press Refresh worklist to try again, or contact the app owner if it continues.")
             st.stop()
         st.error("The local FMS data is not ready or could not be read.")
         with st.expander("Setup instructions"):
