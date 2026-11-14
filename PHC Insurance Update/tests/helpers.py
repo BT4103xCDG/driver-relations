@@ -16,12 +16,12 @@ def make_plate(n: int) -> str:
 
 
 def load_vehicles(ctx, rows: list[dict]) -> list[str]:
-    """rows: veh, name, email, mobile, expiry (ISO or None), insurer optional. Returns the plates."""
+    """rows: veh, name, email, mobile, expiry (ISO or None), insurer, logged_in (Driver App) optional. Returns the plates."""
     drivers, vehicles, policies = [], [], []
     for i, r in enumerate(rows, start=1):
         drivers.append({"driver_id": f"T{i:03d}", "DRV_NM": r.get("name", f"DRIVER {i}"), "DRV_IC_N": "S1234567D",
                         "MOBILE1_N": r.get("mobile", f"9000{i:04d}"), "EMAIL": r.get("email", f"driver{i}@example.com")})
-        vehicles.append({"VEH_REGN": r["veh"], "fleet_type": "PHC", "current_driver_id": f"T{i:03d}"})
+        vehicles.append({"VEH_REGN": r["veh"], "fleet_type": "PHC", "current_driver_id": f"T{i:03d}", "app_logged_in": int(r.get("logged_in", False))})
         if r.get("expiry"):
             end = pd.Timestamp(r["expiry"])
             policies.append({"VEH_REGN": r["veh"], "insurer": r.get("insurer", "ETIQA"), "policy_no": r.get("policy_no", f"OLD-{i}"),
@@ -34,7 +34,7 @@ def load_vehicles(ctx, rows: list[dict]) -> list[str]:
 
 
 def run_day(ctx, date: str, window: int = 120) -> dict:
-    """One simulated morning: the FMS query opens/refreshes cases, reminders go out."""
+    """One simulated morning: the FMS query opens/refreshes cases and creates reminder drafts."""
     ctx.clock.set_date(pd.Timestamp(date).date())
     ctx.config.tables["thresholds"].loc[ctx.config.tables["thresholds"]["name"] == "report_window_days", "value"] = str(window)
     run_fms_query(ctx)

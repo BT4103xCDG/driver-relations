@@ -68,6 +68,13 @@ def test_the_vehicle_must_be_the_cases_vehicle(plate, reason):
     assert failed(ex) == [("R2", reason)] and decide(ex, CASE, CFG).route == states.RESUBMISSION_REQUESTED
 
 
+def test_a_different_plate_that_is_not_in_the_document_text_goes_to_an_officer():
+    ex = mk(vehicle_no="SMH3293K", ungrounded=("vehicle_no",))           # garbled OCR: the model's guess is not printed anywhere
+    assert ("R2", "UNVERIFIED_EXTRACTION") in failed(ex) and decide(ex, CASE, CFG).route == states.NEEDS_REVIEW
+    unclear = mk(vehicle_no=None, flags=["PLATE_UNCLEAR"])                  # printed, but not readable as a plate
+    assert ("R2", "UNVERIFIED_EXTRACTION") in failed(unclear) and decide(unclear, CASE, CFG).route == states.NEEDS_REVIEW
+
+
 # ---- R3: not expired ------------------------------------------------------------------------------------------------------------------
 def test_expired_or_missing_expiry_is_rejected():
     assert failed(mk(start="2025-02-01", end="2026-02-01")) == [("R3", "EXPIRED"), ("R4", "NOT_A_RENEWAL")]

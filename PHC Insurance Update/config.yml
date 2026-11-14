@@ -45,20 +45,19 @@ thresholds:
   interim_extension_months: 1      # FMS validity is extended by this many months on an accepted cover note (I7)
   min_remaining_days: 30      # V4: a renewal must still be valid for at least this many days after the run date
   report_window_days: 60      # The FMS alert report lists vehicles expiring within this many days (plus overdue and uninsured)
-  overdue_repeat_days: 7      # Overdue / uninsured vehicles are re-reminded this often
   resubmission_followup_days: 7      # Resubmission requests are chased this often (weekly review)
   call_task_days: 7      # At or below this many days to expiry with no valid document an officer call task is created
   ocr_min_confidence: 0.50      # OCR lines below this confidence are ignored when building document text
   unreadable_min_chars: 40      # Documents yielding fewer characters than this are UNREADABLE
   review_seconds_per_case: 45      # Simulated officer time to review one NEEDS_REVIEW case (AR3)
   bulk_approve_seconds_per_case: 4      # Simulated officer time per case when bulk-approving AUTO_VERIFIED (AR3)
-  chase_no_insurance: 1      # 1 = open cases and chase vehicles with no insurance on record; 0 = list them only (see data profile)
+  chase_no_insurance: 1      # 1 = open cases for vehicles with no insurance on record; 0 = list them only (see data profile)
   llm_max_chars: 3500      # Characters of OCR markdown sent to the LLM per document (keeps within the token-per-minute limits)
 
-reminder_calendar:                    # when emails go out; the call_task row puts a case on the officer call list
-  - {workflow: dr10, profile: default, step: reminder_1, offset_days: 30, action: REMIND, channel: auto, active: 1}
-  - {workflow: dr10, profile: default, step: reminder_2, offset_days: 21, action: REMIND, channel: auto, active: 1}
-  - {workflow: dr10, profile: default, step: reminder_3, offset_days: 14, action: REMIND, channel: auto, active: 1}
+reminder_calendar:                    # when reminder drafts are created; the call_task row puts a case on the officer call list
+  - {workflow: dr10, profile: default, step: reminder_1, offset_days: 30, action: REMIND, channel: draft, active: 1}
+  - {workflow: dr10, profile: default, step: reminder_2, offset_days: 14, action: REMIND, channel: draft, active: 1}
+  - {workflow: dr10, profile: default, step: reminder_3, offset_days: 7, action: REMIND, channel: draft, active: 1}
   - {workflow: dr10, profile: default, step: call_task, offset_days: 7, action: CALL_TASK, channel: call, active: 1}
 
 

@@ -1,4 +1,4 @@
-"""COMMAND 2, DAILY: query the FMS API -> cases -> email reminders / call list -> check the pending cases (OCR -> LLM -> 5 checks -> route).
+"""COMMAND 2, DAILY: query the FMS API -> cases -> reminder drafts / call list -> check the pending cases (OCR -> LLM -> 5 checks -> route).
 
     python "Shared/PHC Insurance Update/scripts/run_daily.py" [--root .data] [--date 2026-10-25]
 LLM: the Databricks model (`databricks auth login`).

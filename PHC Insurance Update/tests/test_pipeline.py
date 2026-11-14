@@ -31,8 +31,8 @@ def test_setup_then_daily_then_weekly_is_the_demo_flow(tmp_path):
     setup = pipeline.setup(ctx)
     assert setup["fms"]["loaded"] and setup["documents"]["delivered"] == 9
     daily = pipeline.run_daily(ctx)
-    assert list(daily) == ["run_date", "0_reconcile", "1_fms_query", "2_reminders", "3_ingest", "3_extract", "3_route", "4_reporting"]
-    assert setup["cases"]["fms_query"]["cases"]["created"] == 74 and daily["1_fms_query"]["cases"] == {"created": 0, "refreshed": 74, "superseded": 0}
+    assert list(daily) == ["run_date", "0_reconcile", "1_fms_query", "2_reminders", "3_ingest", "3_extract", "3_route", "3_day0", "4_reporting"]
+    assert setup["cases"]["fms_query"]["cases"]["created"] == 77 and daily["1_fms_query"]["cases"] == {"created": 0, "refreshed": 77, "superseded": 0}
     assert daily["3_ingest"]["matched"] == 9 and daily["3_route"]["routed"] == 9
     assert daily["3_route"][states.AUTO_VERIFIED] + daily["3_route"][states.NEEDS_REVIEW] + daily["3_route"][states.RESUBMISSION_REQUESTED] == 9
     ctx.clock.set_date(pd.Timestamp("2026-11-02").date())                        # a week later
@@ -41,20 +41,23 @@ def test_setup_then_daily_then_weekly_is_the_demo_flow(tmp_path):
 
 
 def test_setup_leaves_an_ongoing_operation_and_the_daily_run_then_works_on_the_pending_mail(tmp_path):
-    """After setup the app already shows every case (reminded, on the call list ...); the 9 documents are still unread mail."""
+    """After setup the app already shows every case and its reminder drafts; the 9 documents are still unread mail."""
     from collections import Counter
     ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm.from_test_documents())
-    pipeline.setup(ctx)
+    setup = pipeline.setup(ctx)
     before = Counter(c["status"] for c in ctx.casebook().all())
-    assert sum(before.values()) == 74 and set(before) <= {states.NEW, states.REMINDED, states.ESCALATED} and before[states.REMINDED] + before[states.ESCALATED] > 30
+    reminder_counts = setup["cases"]["reminders"]
+    assert sum(before.values()) == 77 and set(before) <= {states.NEW, states.ESCALATED}
+    assert reminder_counts["scheduled"] > 0
+    assert reminder_counts["overdue"] == reminder_counts["no_insurance"] == 0
     gold = ctx.store.require("dr10.gold_insurance_cases")
-    assert len(gold) == 74 and ctx.store.require("dr10.daily_snapshot").cases.sum() == 74                  # the dashboard has data before any document is read
+    assert len(gold) == 77 and ctx.store.require("dr10.daily_snapshot").cases.sum() == 77                  # the dashboard has data before any document is read
     assert ctx.store.read("dr10.extractions") is None and ctx.mailbox.count("in") == 9 and len(ctx.mailbox.fetch_new()) == 9 and ctx.llm.calls == []
     pending_cases = {d.case_id for d in __import__("dr10.synthesise_mock_data.test_documents", fromlist=["x"]).TEST_DOCUMENTS}
     assert {c["case_id"] for c in ctx.casebook().all()} >= pending_cases                                  # the pending documents already have their case
     pipeline.run_daily(ctx)
     after = Counter(c["status"] for c in ctx.casebook().all())
-    assert after[states.AUTO_VERIFIED] + after[states.NEEDS_REVIEW] + after[states.RESUBMISSION_REQUESTED] == 8 and sum(after.values()) == 74          # 9 documents, 8 cases (two documents are for one vehicle)
+    assert after[states.AUTO_VERIFIED] + after[states.NEEDS_REVIEW] + after[states.RESUBMISSION_REQUESTED] == 8 and sum(after.values()) == 77          # 9 documents, 8 cases (two documents are for one vehicle)
     assert len(ctx.llm.calls) > 0 and pipeline.setup(ctx)["cases"]["fms_query"]["cases"]["created"] == 0
 
 
