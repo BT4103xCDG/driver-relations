@@ -1,6 +1,6 @@
 # DR-13: Vocational license (taxi) update
 
-A proof-of-concept Streamlit app for taxi vocational licence (TDVL) renewals. It lists drivers whose licence is expiring, checks them against simulated portals, plans reminders and follow-ups, and lets an officer approve the FMS update.
+A proof-of-concept Streamlit app for taxi vocational licence (TDVL) renewals. It lists drivers whose licence is expiring, checks them against simulated portals, sends the first SMS reminder automatically, plans follow-up calls, and lets an officer approve the FMS update or record a vehicle return.
 
 Everything external is simulated: the FMS, OneMotoring, Traffic Police and Moobicast SMS. No real message is sent and no LLM is used. The bundled records are synthetic. The one exception is the optional [live OneMotoring check](#live-onemotoring-check), which looks up [Real Drivers](#real-drivers-demo) on the real site while a person solves each CAPTCHA.
 
@@ -12,11 +12,25 @@ Each stage is a tab in the app. The officer's own work comes first, then the che
 |---|---|
 | **Officer review** | An officer approves or rejects a proposed expiry change. Approval updates the simulated FMS with an audit record and closes the case |
 | **Outstanding cases** | Shows all saved open cases, including ones outside the selected window. Filters: return due, overdue (past expiry), within or beyond the selected window, and drivers who reported a renewal. When a [vehicle return](#vehicle-returns) is due, an officer records it here, which closes the case |
-| **Moobicast** | Previews and records simulated SMS reminders, plans follow-ups, records outcomes, and rechecks drivers who say they have renewed |
-| **FMS** | Lists drivers by entity (Comfort, CityCab, Real Drivers) with an expiry in the next 7, 14, 30 or 60 days, and flags missing expiry dates. Drivers whose licence has already expired stay on the list while their case is open, as `EXPIRED_NOT_RENEWED` (return the vehicle). The portals keep being checked, so a driver who did renew, but whose FMS record is out of date, goes to officer review instead |
-| **OneMotoring** | Runs a simulated licence enquiry per driver, parses the returned page, and evaluates the result. For Real Drivers it can also run the [live OneMotoring check](#live-onemotoring-check) |
-| **Traffic Police** | Runs a simulated driving licence check and combines it with the OneMotoring result |
+| **Moobicast** | Lists the calls and contacts due (driver at 14 days before expiry, relief driver or next of kin at 7 days) and records their outcomes. When the officer records *Driver says renewed*, the app rechecks both portals straight away. Also shows the automatic first SMS, warns about drivers who cannot get it, and keeps the message and follow-up history |
+| **FMS** | Lists drivers by entity (Comfort, CityCab, Real Drivers) whose expiry falls in the sidebar period (7, 14 or 60 days), warns about drivers with no expiry in FMS, and looks up a driver's FMS record and approved changes. Drivers whose licence has already expired stay on the list while their case is open, as `EXPIRED_NOT_RENEWED` |
+| **OneMotoring** | Shows the simulated OneMotoring responses and, per driver, the app's reading and the simulated portal page. For Real Drivers it can also run the [live OneMotoring check](#live-onemotoring-check) |
+| **Traffic Police** | Shows the simulated driving licence responses and, per driver, the app's reading and the simulated portal page |
 | **Insights** | Shows dashboard charts over the saved case history. The saved cases themselves are under **Data behind these charts** at the bottom |
+
+The portal tabs show only what each portal says. The app's own decisions (the outcomes below, combining OneMotoring, Traffic Police and age) are calculated and saved on every run, and shown where officers act on them: **Officer review** and **Outstanding cases**.
+
+### What runs automatically
+
+On every run, without an officer:
+
+- **Checks:** every driver with an FMS expiry in the next **60 days**, plus drivers past expiry whose case is still open, is checked on both portals and evaluated. The sidebar period (7, 14 or 60 days) only filters what the tables show.
+- **First SMS:** sent from 60 days before expiry to drivers who have not renewed, are active and have a mobile number. If that date was missed, it is sent on the next run, until the driver reaches the 14-day call stage; from then the call takes over. Each driver gets it once per licence cycle.
+- **Recheck after a renewal claim:** recording *Driver says renewed* rechecks both portals at once. A driver's word never closes a case; only the portal does. An unconfirmed claim stays on the normal schedule and is flagged in Outstanding cases.
+- **Return dates:** worked out for each case (see [Vehicle returns](#vehicle-returns)).
+- **History:** every check is saved for Outstanding cases and Insights.
+
+The sending step is one function, `run_automatic_steps` in [activity_steps.py](src/dr13/activity_steps.py), so a scheduled job (for example a weekly Databricks job, as in the To-Be process) could call it later. No scheduled job is built: the app runs these steps when it is opened.
 
 Evaluation outcomes:
 
@@ -30,7 +44,7 @@ Evaluation outcomes:
 | `AGE_LIMIT_EXIT` | The driver is 75 or older, today or at expiry. Reminders stop and an officer reviews the exit arrangements |
 | `MANUAL_REVIEW` | The inputs or the portal response cannot be relied on |
 
-Drivers aged 65 or over at expiry also get a `MEDICAL_REQUIRED` flag. An evaluation never changes FMS. Only an officer approval does.
+Drivers aged 65 or over at expiry also get a `MEDICAL_REQUIRED` flag. An evaluation never changes FMS. Only an officer approval does. Screens show these codes as plain labels, for example *Not renewed yet* or *Renewed: ready to approve* ([labels.py](src/dr13/labels.py)).
 
 ### Vehicle returns
 
@@ -126,7 +140,7 @@ Business settings are in [config.yml](config.yml):
 | First SMS | 60 days before expiry |
 | Call task | 14 days before expiry |
 | Relief or next-of-kin contact task | 7 days before expiry |
-| Recovery review task | 1 day before expiry |
+| Exit deadline (P7 vehicle return) | 1 day before expiry, moved to the working day before if that is a weekend or Singapore public holiday |
 
 Environment variables:
 
@@ -173,12 +187,13 @@ There is no `docs/` folder for DR-13 in this repository yet, so the code is the 
 | Live OneMotoring check | [live_onemotoring.py](src/dr13/live_onemotoring.py) (browser session), [live_onemotoring_ui.py](src/dr13/live_onemotoring_ui.py) (app panel) |
 | Entities, including Real Drivers | [fms_setup.py](src/dr13/fms_setup.py), [real_drivers.py](src/dr13/real_drivers.py) |
 | Reminders and follow-ups | [reminders.py](src/dr13/reminders.py), [followups.py](src/dr13/followups.py), [rechecks.py](src/dr13/rechecks.py) |
+| Automatic steps (first SMS) | [activity_steps.py](src/dr13/activity_steps.py) (`run_automatic_steps`), [reminders.py](src/dr13/reminders.py) |
+| Officer-facing labels | [labels.py](src/dr13/labels.py) |
 | Officer decisions and FMS updates | [officer_decisions.py](src/dr13/officer_decisions.py), [approvals.py](src/dr13/approvals.py), [fms_updates.py](src/dr13/fms_updates.py) |
-| Vehicle returns for expired licences | [vehicle_returns.py](src/dr13/vehicle_returns.py) |
+| Vehicle returns and their dates | [vehicle_returns.py](src/dr13/vehicle_returns.py) |
 | Databricks storage | [delta_state.py](src/dr13/delta_state.py), and the earlier warehouse-only storage in [storage_access.py](src/dr13/storage_access.py) |
-| Tests | [tests/test_delta_state.py](tests/test_delta_state.py) |
+| Tests | [tests/](tests/): Delta storage, past-expiry worklist and returns, return dates, automatic first SMS |
 | Shared platform | [Common/README.md](../Common/README.md) |
 
 The plan and data documents are not in this repository. They are in the original `Capstone_Project_Code` workspace, under `Shared/Vocational License (Taxi) Update/Plan/`: `DR13_Vocational_Licence_Plan.md`, `data_requirements_dr13.md`, `data_profile_drivers.md` and `output_schema_mapping.md`.
 
-DR-13 has no automated tests in this repository.
