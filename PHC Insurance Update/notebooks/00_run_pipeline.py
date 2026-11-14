@@ -3,7 +3,7 @@
 # MAGIC # 00 · DR-10 the one scheduled pipeline
 # MAGIC This is what the Databricks job `dr10_main_pipeline` runs every 30 minutes (created paused). It calls the three commands in order:
 # MAGIC 1. **setup** (`01_setup`): loads the mock FMS records and the test documents. Skipped once the database holds records.
-# MAGIC 2. **daily** (`02_daily_ingestion`): query the FMS API -> cases, email reminders, call list -> check the pending cases (OCR -> markdown -> LLM -> 5 checks -> route).
+# MAGIC 2. **daily** (`02_daily_ingestion`): query the FMS API -> cases, reminder drafts, call list -> check the pending cases (OCR -> markdown -> LLM -> 5 checks -> route).
 # MAGIC 3. **weekly** (`03_weekly_reminders`): on Mondays.
 # MAGIC Every step is idempotent. Leave `run_date` empty for today. For the demo run the three notebooks one at a time instead.
 

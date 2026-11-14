@@ -48,7 +48,8 @@ def _in_text(name: str, value: Any, text: str, compact: str) -> bool:
 def extract_fields(markdown: str, llm: LlmClient, max_chars: int = 3500, max_tokens: int = 500) -> Extraction:
     """Raises LlmError (LlmUnavailable: the endpoint did not answer, with the reason) so the caller can flag EXTRACTION_FAILED."""
     data = llm.complete_json(SYSTEM, PROMPT.format(markdown=markdown[:max_chars]), max_tokens=max_tokens)
-    plate = plate_from(str(data.get("vehicle_no") or ""))[0]
+    raw_plate = str(data.get("vehicle_no") or "").strip()
+    plate = plate_from(raw_plate)[0]
     ends = [iso(d) for d in (parse_any(e) for e in (data.get("end_candidates") or []) if isinstance(e, str)) if d]
     end = iso(parse_any(data.get("end")))
     if end and end not in ends:
@@ -60,4 +61,6 @@ def extract_fields(markdown: str, llm: LlmClient, max_chars: int = 3500, max_tok
     grounded = {n: _in_text(n, values[n], markdown, compact) for n in FIELD_NAMES if n != "insurer"}
     grounded["insurer"] = bool(insurer) and _in_text("policy_holder", insurer, markdown, compact)
     doc_type = data.get("doc_type") if data.get("doc_type") in ("COI", "COVER_LETTER", "OTHER") else None
-    return Extraction(doc_type=doc_type, fields=values, end_candidates=ends, grounded=grounded)
+    unclear = bool(raw_plate) and plate is None                  # a vehicle number is printed but cannot be read as a plate (garbled OCR)
+    return Extraction(doc_type=doc_type, fields=values, end_candidates=ends, grounded=grounded, flags=["PLATE_UNCLEAR"] if unclear else [],
+                      note=f"vehicle number read as {raw_plate!r}, not a valid plate" if unclear else None)

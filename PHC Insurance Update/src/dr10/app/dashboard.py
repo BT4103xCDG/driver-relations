@@ -6,8 +6,9 @@ Table placeholders ({gold}, {routes}, ...) are filled with `cdg_dr.dr10.<table>`
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable
 
 import pandas as pd
 
@@ -20,6 +21,76 @@ TABLES = {
 OPEN = "('NEW','REMINDED','DOC_RECEIVED','AUTO_VERIFIED','NEEDS_REVIEW','RESUBMISSION_REQUESTED','INTERIM_COVER','ESCALATED')"
 OPEN_SET = {"NEW", "REMINDED", "DOC_RECEIVED", "AUTO_VERIFIED", "NEEDS_REVIEW", "RESUBMISSION_REQUESTED", "INTERIM_COVER", "ESCALATED"}
 NO_DOC_YET = {"NEW", "REMINDED", "RESUBMISSION_REQUESTED", "ESCALATED", "DOC_RECEIVED"}
+REMINDER_OFFSETS = (30, 14, 7)
+REMINDER_COLUMNS = ["Sent at", "Case", "Vehicle", "Driver", "Email", "Expiry"]
+SENT_REMINDER_COLUMNS = ["Sent at", "Reminder", *REMINDER_COLUMNS[1:]]
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value:
+        return json.loads(value)
+    return {}
+
+
+def sent_reminders_in_range(events: pd.DataFrame, cases: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
+    """Return reminders sent between two inclusive dates, labeled by offset or reminder kind."""
+    if events.empty:
+        return pd.DataFrame(columns=SENT_REMINDER_COLUMNS)
+
+    sent_dates = events["ts"].astype(str).str[:10]
+    sent = events[
+        (events["event_type"] == "REMINDER_SENT") & sent_dates.between(start, end, inclusive="both")
+    ].copy()
+    if sent.empty:
+        return pd.DataFrame(columns=SENT_REMINDER_COLUMNS)
+    sent["payload_data"] = sent["payload"].map(_mapping)
+    sent["offset_days"] = sent["payload_data"].map(lambda payload: payload.get("offset_days"))
+    sent["email_to"] = sent["payload_data"].map(lambda payload: payload.get("email_to", ""))
+    sent["kind"] = sent["payload_data"].map(lambda payload: payload.get("kind", ""))
+    sent["driver_name"] = sent["payload_data"].map(lambda payload: payload.get("driver_name"))
+    sent["vehicle"] = sent["payload_data"].map(lambda payload: payload.get("vehicle"))
+    sent["expiry"] = sent["payload_data"].map(lambda payload: payload.get("expiry"))
+    sent["offset_days"] = pd.to_numeric(sent["offset_days"], errors="coerce")
+
+    def reminder_label(row: pd.Series) -> str:
+        if row["offset_days"] in REMINDER_OFFSETS:
+            return f"D-{int(row['offset_days'])}"
+        return {"overdue": "Overdue", "no_insurance": "No insurance"}.get(
+            row["kind"], str(row["kind"]).replace("_", " ").title()
+        )
+
+    sent["Reminder"] = sent.apply(reminder_label, axis=1)
+    case_columns = ["case_id", "subject_key", "expiry_date", "attrs"]
+    case_data = cases[case_columns].copy() if not cases.empty else pd.DataFrame(columns=case_columns)
+    attrs = case_data["attrs"].map(_mapping)
+    case_data["case_driver_name"] = attrs.map(lambda value: value.get("driver_name", ""))
+    sent = sent.merge(case_data, on="case_id", how="left")
+    sent["driver_name"] = sent["driver_name"].fillna(sent["case_driver_name"])
+    sent["vehicle"] = sent["vehicle"].fillna(sent["subject_key"])
+    sent["expiry"] = sent["expiry"].fillna(sent["expiry_date"])
+    return (
+        sent.rename(columns={"ts": "Sent at", "case_id": "Case", "vehicle": "Vehicle", "driver_name": "Driver",
+                             "email_to": "Email", "expiry": "Expiry"})
+        .reindex(columns=SENT_REMINDER_COLUMNS)
+        .sort_values(["Sent at", "Vehicle"], na_position="last")
+        .reset_index(drop=True)
+    )
+
+
+def sent_reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) -> pd.DataFrame:
+    """Return all reminders sent on a date, labeled by scheduled offset or reminder kind."""
+    return sent_reminders_in_range(events, cases, day, day)
+
+
+def reminders_for_day(events: pd.DataFrame, cases: pd.DataFrame, day: str) -> dict[int, pd.DataFrame]:
+    """Scheduled reminder emails sent on a date, grouped by days before expiry."""
+    grouped = {offset: pd.DataFrame(columns=REMINDER_COLUMNS) for offset in REMINDER_OFFSETS}
+    sent = sent_reminders_for_day(events, cases, day)
+    for offset in REMINDER_OFFSETS:
+        grouped[offset] = sent.loc[sent["Reminder"] == f"D-{offset}", REMINDER_COLUMNS].reset_index(drop=True)
+    return grouped
 
 
 @dataclass

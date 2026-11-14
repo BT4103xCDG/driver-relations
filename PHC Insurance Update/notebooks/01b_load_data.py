@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 01b · DR-10 load the data
-# MAGIC Loads the mock FMS records, opens the 74 existing cases (reminders already sent) and emails the 9 test documents to the DR mailbox, unread.
+# MAGIC Loads the mock FMS records, opens the existing cases (reminder drafts prepared) and emails the 9 test documents to the DR mailbox, unread.
 
 # COMMAND ----------
 
