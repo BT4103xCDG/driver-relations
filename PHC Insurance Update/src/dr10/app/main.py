@@ -18,6 +18,7 @@ for candidate in (_HERE.parents[2], _HERE.parents[4] / "Common"):          # ...
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
+from cdg_common import ui                                                    # noqa: E402
 from cdg_common.buckets import DISPLAY_NAME, LABEL_ORDER                     # noqa: E402
 from dr10.app import dashboard, reporting                                   # noqa: E402
 from dr10.app.service import QUEUE_STATES, ReviewService                    # noqa: E402
@@ -133,12 +134,13 @@ with tab_queue:
     if "queue_feedback" in st.session_state:                       # set by a bulk action just before the page reloaded
         st.success(st.session_state.pop("queue_feedback"))
     c1, c2, c3, c4 = st.columns(4)
-    statuses = c1.multiselect("Status", list(QUEUE_STATES), default=[s for s in QUEUE_STATES if s not in CFG.get("app.queue_hidden_by_default", [])], key="f_status")
+    statuses = c1.multiselect("Status", list(QUEUE_STATES), default=[s for s in QUEUE_STATES if s not in CFG.get("app.queue_hidden_by_default", [])], key="f_status",
+                              format_func=dashboard.status_label)
     bucket = c2.selectbox(DISPLAY_NAME, ["", *LABEL_ORDER], key="f_bucket") or None
     reason = c3.selectbox("Reason", [""] + sorted(ctx.config.reasons()), key="f_reason") or None
     text = c4.text_input("Vehicle or driver", key="f_text") or None
     queue = svc.queue(statuses, bucket, None, reason, text)
-    st.dataframe(queue, hide_index=True, width="stretch")
+    st.dataframe(queue.assign(status=queue["status"].map(dashboard.status_label)), hide_index=True, width="stretch")
     auto_ids = queue.loc[queue["status"] == "AUTO_VERIFIED", "case_id"].tolist()
     st.markdown(f"**{len(auto_ids)} auto-verified cases** can be approved together.")
     chosen = st.multiselect("Cases to bulk-approve", auto_ids, default=auto_ids, key="bulk_ids")
@@ -253,29 +255,63 @@ with tab_unmatched:
 # --------------------------------------------------------------------------------------------------------------------------------- dashboard
 with tab_dash:
     tables = {name: ctx.store.read(table, default=pd.DataFrame()) for name, table in dashboard.TABLES.items()}
-    st.caption("Every tile is a SQL view (see dashboard.py) with a pandas twin; numbers here are computed from the same tables.")
-    st.subheader("Open cases")
-    g1, g2 = st.columns(2)
-    group_by = g1.radio("Group by", dashboard.GROUP_OPTIONS, index=dashboard.GROUP_OPTIONS.index(CFG.get("app.dashboard.default_group_by", DISPLAY_NAME)), horizontal=True, key="dash_group")
-    sort_by = g2.radio("Sort by", dashboard.SORT_OPTIONS, index=dashboard.SORT_OPTIONS.index(CFG.get("app.dashboard.default_sort_by", DISPLAY_NAME)), horizontal=True, key="dash_sort")
-    gold = tables["gold"]
-    if gold.empty:
-        st.info("No cases yet.")
-    else:
-        view = dashboard.open_cases_view(gold, group_by, sort_by)
-        st.dataframe(view, hide_index=True, width="stretch")
-        chart = view.groupby(view.columns[0], sort=False)["cases"].sum()
-        st.bar_chart(chart, sort=False)
-    for tile in dashboard.TILES:
-        if tile.name == "open_by_bucket":                  # replaced by the grouped / sorted view above
-            continue
-        st.subheader(tile.title)
-        try:
-            result = dashboard.run_pandas(tile, tables, ctx.run_date.isoformat())
-        except Exception as err:                       # noqa: BLE001  (a tile whose table is not built yet must not break the page)
-            st.info(f"not available yet: {type(err).__name__}")
-            continue
-        st.dataframe(result, hide_index=True, width="stretch")
+    view = dashboard.overview(tables, ctx.run_date.isoformat())
+    ui.page_header("DR-10 / OPERATIONS OVERVIEW", "Insurance renewal overview", f"Private-hire car insurance · run date {ctx.run_date:%d %b %Y}")
+    ui.kpi_cards(view["cards"])
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):
+        st.markdown("**Where cases stand**")
+        st.caption("Open cases by status")
+        if view["statuses"].empty:
+            st.info("No open cases.")
+        else:
+            st.altair_chart(ui.bar_chart(view["statuses"], "Status", horizontal=True, sort="-x"), width="stretch")
+    with right, st.container(border=True):
+        st.markdown("**Expiry pressure**")
+        st.caption(f"Open cases by days to insurance expiry, as of {ctx.run_date:%d %b %Y}")
+        st.altair_chart(ui.bar_chart(view["expiry"], "Period", sort=view["expiry"]["Period"].tolist()), width="stretch")
+
+    st.markdown("### Follow-up activity")
+    for column, (label, number) in zip(st.columns(len(view["followups"])), view["followups"].items()):
+        column.metric(label, number)
+    st.markdown("### Performance")
+    for column, (label, number) in zip(st.columns(3), view["performance"].items()):
+        column.metric(label, number if number is not None else "–")
+    with st.container(border=True):
+        st.markdown("**Backlog: open cases per day**")
+        if view["backlog"].empty:
+            st.caption("Fills in as the daily run records each day.")
+        else:
+            st.altair_chart(ui.line_chart(view["backlog"], "snapshot_date", "open_cases"), width="stretch")
+
+    with st.expander("Open cases by status and expiry (table)"):
+        g1, g2 = st.columns(2)
+        group_by = g1.radio("Group by", dashboard.GROUP_OPTIONS, index=dashboard.GROUP_OPTIONS.index(CFG.get("app.dashboard.default_group_by", DISPLAY_NAME)), horizontal=True, key="dash_group")
+        sort_by = g2.radio("Sort by", dashboard.SORT_OPTIONS, index=dashboard.SORT_OPTIONS.index(CFG.get("app.dashboard.default_sort_by", DISPLAY_NAME)), horizontal=True, key="dash_sort")
+        if tables["gold"].empty:
+            st.info("No cases yet.")
+        else:
+            grouped = dashboard.open_cases_view(tables["gold"], group_by, sort_by)
+            if "status" in grouped:
+                grouped = grouped.assign(status=grouped["status"].map(dashboard.status_label))
+            st.dataframe(grouped, hide_index=True, width="stretch")
+    with st.expander("Every dashboard tile (each one is a SQL view, see dashboard.py)"):
+        for tile in dashboard.TILES:
+            if tile.name == "open_by_bucket":                  # shown grouped and sorted above
+                continue
+            st.markdown(f"**{tile.title}**")
+            try:
+                result = dashboard.run_pandas(tile, tables, ctx.run_date.isoformat())
+            except Exception as err:                       # noqa: BLE001  (a tile whose table is not built yet must not break the page)
+                st.info(f"not available yet: {type(err).__name__}")
+                continue
+            st.dataframe(result, hide_index=True, width="stretch")
+    with st.expander("Data scope"):
+        st.write("Synthetic data only: these are not findings about real CDG drivers. Figures cover the cases the pipeline has opened, "
+                 "as of the run date. The SLA counts days from the first document received to the FMS update.")
+        if not tables["gold"].empty:
+            summary = tables["gold"][["case_id", "VEH_REGN", "status", "INS_EXPIRY", "days_to_expiry", "bucket"]]
+            st.download_button("Download case summary", summary.to_csv(index=False), "dr10_case_summary.csv", "text/csv", key="dash_download")
 
 # ------------------------------------------------------------------------------------------------------------------------------ reminders
 with tab_reminders:
