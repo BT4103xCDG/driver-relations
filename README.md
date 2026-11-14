@@ -36,7 +36,7 @@ python3.12 -m venv .venv
 CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "Vocational License (Taxi) Update/app.py"
 ```
 
-This needs no login and no extra files. Data goes to `work/simulated_fms/`.
+This needs no login and no extra files. Data goes to `Vocational License (Taxi) Update/work/simulated_fms/`.
 
 ### DR-10: simulation demo
 
@@ -103,7 +103,7 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | **DR-10 documents** | Files in `.data/` | Unity Catalog volume `<catalog>.dr10.files` |
 | **LLM** (DR-10 only) | Databricks endpoint, using your CLI login | The same endpoint, using the workspace identity |
 | **Apps** | `streamlit run` on your laptop | Databricks Apps |
-| **DR-13 state** | Files in `work/simulated_fms/` | The app's local disk, mirrored to Delta tables in `<catalog>.dr13` through a SQL warehouse |
+| **DR-13 state** | Files in `Vocational License (Taxi) Update/work/simulated_fms/` | The app's local disk, mirrored to Delta tables in `<catalog>.dr13` through a SQL warehouse |
 | **Simulated FMS** | Local files | The compute's local disk, rebuilt from `mock_data/` for DR-10 and from the Delta tables for DR-13 |
 
 ### Current status
@@ -113,7 +113,7 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | DR-10 notebooks | Each step was tried on serverless on 2026-10-26, deployed from the original workspace. A clean end-to-end run is still to do |
 | DR-10 scheduled job | Not yet run as a schedule. It should stay paused until a real FMS and mailbox replace the simulation |
 | DR-10 review app | Has an `app.yaml`, but has not been run on Databricks Apps |
-| DR-13 app | Has an `app.yaml` at the repository root, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
+| DR-13 app | Has an `app.yaml` in its own folder, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
 
 The DR-10 details are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md).
 
@@ -137,6 +137,7 @@ The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.p
 **DR-13 app**
 
 1. Create the schema, `<catalog>.dr13` by default. Set `databricks.catalog` and `databricks.schema` in `Vocational License (Taxi) Update/config.yml` if yours differ.
-2. Deploy the repository root as a Databricks App, using the root `app.yaml` and `requirements.txt`, with a SQL warehouse attached as the `sql-warehouse` resource. The root is the source folder because the app also imports from `Common/`.
-3. Give the app's identity `CAN USE` on the warehouse, and `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE`, `SELECT` and `MODIFY` on the schema.
-4. Start the app. It seeds itself on first start, and rebuilds from the Delta tables after that.
+2. Run `"Vocational License (Taxi) Update/scripts/vendor_common.sh"`. Only the DR-13 folder is uploaded, so this copies the shared `Common/cdg_common` into its `src/`. Run it before every deploy, because the copy does not update itself.
+3. Deploy `Vocational License (Taxi) Update/` as a Databricks App, using its `app.yaml` and `requirements.txt`, with a SQL warehouse attached as the `sql-warehouse` resource.
+4. Give the app's identity `CAN USE` on the warehouse, and `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE`, `SELECT` and `MODIFY` on the schema.
+5. Start the app. It seeds itself on first start, and rebuilds from the Delta tables after that.

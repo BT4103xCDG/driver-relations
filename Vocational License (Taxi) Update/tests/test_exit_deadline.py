@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 ACTIVITY = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ACTIVITY / 'src'), str(ACTIVITY.parent / 'Common')]
+sys.path[:0] = [str(ACTIVITY.parent / 'Common'), str(ACTIVITY / 'src')]   # repo Common/ before any vendored copy
 
 from cdg_common.config import Config  # noqa: E402
 from dr13.vehicle_returns import P7, exit_deadline, return_due  # noqa: E402

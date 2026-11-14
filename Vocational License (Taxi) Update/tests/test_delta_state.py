@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 ACTIVITY = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ACTIVITY / 'src'), str(ACTIVITY.parent / 'Common')]
+sys.path[:0] = [str(ACTIVITY.parent / 'Common'), str(ACTIVITY / 'src')]   # repo Common/ before any vendored copy
 
 from dr13.delta_state import (MANIFEST, DeltaState, Superseded, collect, delta_columns, literal,  # noqa: E402
                               replace_statements)

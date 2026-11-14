@@ -13,8 +13,9 @@ import streamlit as st
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 HORIZON = 60                      # days ahead the app always checks (the D-60 first SMS)
 VIEW_WINDOWS = [7, 14, HORIZON]   # sidebar periods: they filter what is shown, not what is checked
-# Shared/Common locally; Common/ at the top of the driver-relations repo.
-sys.path[:0] = [str(Path(__file__).resolve().parent / "src"), str(PROJECT_ROOT / "Shared" / "Common"), str(PROJECT_ROOT / "Common")]
+# cdg_common: from Common/ in the repository when it is there (local runs), otherwise from the copy that
+# scripts/vendor_common.sh puts in src/ before a Databricks deploy of this folder. dr13 is always in src/.
+sys.path[:0] = [str(PROJECT_ROOT / "Shared" / "Common"), str(PROJECT_ROOT / "Common"), str(Path(__file__).resolve().parent / "src")]
 
 from dr13.activity_steps import prepare_fms_worklist, verify_worklist, renewal_requirements_table, evaluate_worklist, check_tpp_worklist, tpp_table, evaluate_combined_worklist, reminder_preview, send_simulated_reminders, run_automatic_steps, simulated_message_history, persist_workflow_history, followup_plan, record_followup_outcome, outstanding_worklist, insights_data, officer_review_cases, saved_fms_record
 from dr13.officer_review_ui import render_officer_review
@@ -58,7 +59,7 @@ with trace_page() as interaction:
         from dr13.real_drivers import real_drivers_path
         state = DeltaState(root, Warehouse.from_environment(runtime.config),
                            interval=float(runtime.config.get("databricks.mirror_interval_seconds", 5)))
-        activity = PROJECT_ROOT / "Vocational License (Taxi) Update"
+        activity = Path(__file__).resolve().parent     # the DR-13 folder, also when it is deployed on its own
         state.outcome = state.restore_or_seed(lambda target: initialise_local_fms(
             seed_source(activity), target, real_drivers=real_drivers_path(activity), run_date=today))
         return state.start()

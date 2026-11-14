@@ -6,7 +6,7 @@ import sys
 import pandas as pd
 
 ACTIVITY = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ACTIVITY / 'src'), str(ACTIVITY.parent / 'Common')]
+sys.path[:0] = [str(ACTIVITY.parent / 'Common'), str(ACTIVITY / 'src')]   # repo Common/ before any vendored copy
 
 from cdg_common.config import Config  # noqa: E402
 from dr13.activity_steps import run_automatic_steps  # noqa: E402

@@ -80,7 +80,7 @@ CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "Vocational License (T
 
 `CDG_RUN_DATE` pins the simulated "today" so results stay the same between runs. Leave it out to use today's date in Singapore. Audit timestamps always use the real time.
 
-**Where the data goes:** `work/simulated_fms/`. Running setup again keeps existing data, so delete that folder to start clean. `work/` is not git-ignored, so take care not to commit it.
+**Where the data goes:** `work/simulated_fms/` in this folder (`Vocational License (Taxi) Update/work/`). Running setup again keeps existing data, so delete that folder to start clean. `work/` is git-ignored, because it holds the Real Drivers' NRICs and dates of birth.
 
 **Using the CDG report:** if `Data/CDG_VL_Report_500.xlsx` is in this folder, setup seeds from it instead of the synthetic [vl_report.csv](mock_data/fms/vl_report.csv). `Data/` is git-ignored, so the report stays out of the repository.
 
@@ -107,7 +107,7 @@ TAN AH KOW,S1234567D,20/05/1970
 .venv/bin/python "Vocational License (Taxi) Update/Setup Simulated FMS.py"
 ```
 
-Setup never changes tables that already exist. To pick up a new or changed file, or to move the expiry dates up to a new run date, delete `work/simulated_fms/` and run setup again. This clears saved cases, approvals and SMS.
+Setup never changes tables that already exist. To pick up a new or changed file, or to move the expiry dates up to a new run date, delete `Vocational License (Taxi) Update/work/simulated_fms/` and run setup again. This clears saved cases, approvals and SMS.
 
 Setup stops with a message if the columns are not exactly `Name`, `NRIC`, `Date of Birth`, or, naming the row, if an NRIC fails the checksum, a date of birth cannot be read, or an NRIC repeats.
 
@@ -126,7 +126,7 @@ Pressing **Open OneMotoring and check N Real Driver(s)** opens the real [OneMoto
 
 Results appear in the panel with the same columns as the simulated table. **Stop** ends the run after the current driver, and so does closing the browser window. Nothing is written to FMS, and the evaluation and officer review further down still use the simulated responses.
 
-Results are saved in `work/simulated_fms/onemotoring_live/`, which is git-ignored because it holds real licence data. Confirm with CDG that this use of the site is approved before running it with real drivers.
+Results are saved in `work/simulated_fms/onemotoring_live/` in this folder, which is git-ignored because it holds real licence data. Confirm with CDG that this use of the site is approved before running it with real drivers.
 
 ### Settings
 
@@ -153,7 +153,7 @@ Environment variables:
 
 ## On Databricks
 
-The app is deployed from the repository root with [app.yaml](../app.yaml). It has been tested against a stand-in warehouse, but not yet on Databricks. See the [repository README](../README.md#deploying-from-this-repository) for the steps.
+The app is deployed from this folder with [app.yaml](app.yaml), as DR-10 is from its own folder. Before each deploy, run [scripts/vendor_common.sh](scripts/vendor_common.sh): only this folder is uploaded, so it copies the shared `Common/cdg_common` into `src/` (git-ignored; locally the app and tests use `Common/` directly). It has been tested against a stand-in warehouse, but not yet on Databricks. See the [repository README](../README.md#deploying-from-this-repository) for the steps.
 
 Its data is kept in Delta tables in `<catalog>.dr13`, written through a SQL warehouse, as DR-10's review app does. Unlike DR-10, the warehouse is never in an officer's wait. Earlier tests showed 1 to 3 seconds per warehouse statement, which was too slow for every click.
 
