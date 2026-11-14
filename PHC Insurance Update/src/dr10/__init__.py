@@ -3,7 +3,7 @@
 Package map (every folder has a main.py with the main logic of its step; the other files support it)
 ----------------------------------------------------------------------------------------------------
 pipeline.py            setup / daily / weekly / run_all: the commands and the one scheduled pipeline
-ingestion/             FMS query -> cases, email reminders and call list, mailbox ingestion
+ingestion/             FMS query -> cases, reminder drafts and call list, mailbox ingestion
 ocr_extraction/        OCR -> markdown -> LLM -> JSON fields
 validate_insurance/    the 5 checks, routing (AUTO_VERIFIED / NEEDS_REVIEW / RESUBMISSION_REQUESTED), LLM summary, driver emails
 actions/               main.py: officer approval -> FMS update; followup.py: weekly follow-up

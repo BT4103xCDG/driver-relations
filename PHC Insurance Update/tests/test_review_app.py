@@ -11,7 +11,7 @@ from dr10.app import dashboard, reporting
 from dr10.app.service import ReviewService
 from dr10.context import build_context
 from cdg_common.buckets import DISPLAY_NAME
-from helpers import StubLlm, coi_pdf, deliver_doc, load_vehicles, make_plate, process_mail, run_day
+from helpers import StubLlm, coi_pdf, deliver_doc, load_vehicles, make_plate, process_mail, run_day, sent_to
 
 OFFICER = "officer.lee"
 V = {n: make_plate(500 + i) for i, n in enumerate(["clean", "gap", "expired", "cover", "nodoc", "esc"])}
@@ -183,13 +183,100 @@ def test_the_overview_cards_and_charts_agree_with_the_cases(review):
     assert cards["At risk"] == len(dashboard.run_pandas(next(x for x in dashboard.TILES if x.name == "at_risk"), t, "2026-10-25"))
     assert list(view["expiry"]["Period"]) == ["Expired", "0–1 days", "2–7 days", "8–14 days", "15–30 days", "31–60 days", "Over 60 days"]
     assert "AUTO_VERIFIED" not in set(view["statuses"]["Status"]) and set(view["statuses"]["tone"]) <= {"good", "warning", "critical"}
-    assert view["followups"]["Reminders sent"] >= 1 and view["performance"]["Auto-verified"].endswith("%")
+    assert view["followups"]["Reminders sent"] + view["followups"]["Reminders waiting"] >= 1 and view["performance"]["Auto-verified"].endswith("%")
 
 
 def test_the_overview_of_an_empty_world_has_zeros_not_errors():
     view = dashboard.overview({}, "2026-10-25")
     assert [n for _, n, _, _ in view["cards"]] == [0, 0, 0, 0] and view["statuses"].empty and view["expiry"]["Cases"].sum() == 0
     assert set(view["performance"].values()) == {None}
+
+
+def test_reminders_for_day_groups_only_scheduled_emails_by_offset():
+    events = pd.DataFrame([
+        {"ts": "2026-10-25T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-30",
+         "payload": {"offset_days": 30, "email_to": "a@example.com"}},
+        {"ts": "2026-10-25T09:01:00", "event_type": "REMINDER_SENT", "case_id": "case-14",
+         "payload": {"offset_days": 14, "email_to": "b@example.com"}},
+        {"ts": "2026-10-25T09:02:00", "event_type": "REMINDER_SENT", "case_id": "case-7",
+         "payload": {"offset_days": 7, "email_to": "c@example.com"}},
+        {"ts": "2026-10-25T09:03:00", "event_type": "REMINDER_SENT", "case_id": "case-30",
+         "payload": {"kind": "overdue", "email_to": "a@example.com"}},
+        {"ts": "2026-10-26T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-30",
+         "payload": {"offset_days": 30, "email_to": "a@example.com"}},
+    ])
+    cases = pd.DataFrame([
+        {"case_id": f"case-{offset}", "subject_key": f"VEH-{offset}", "expiry_date": "2026-11-24",
+         "attrs": {"driver_name": f"Driver {offset}"}}
+        for offset in (30, 14, 7)
+    ])
+
+    grouped = dashboard.reminders_for_day(events, cases, "2026-10-25")
+
+    assert tuple(grouped) == (30, 14, 7)
+    assert [grouped[offset].iloc[0].Email for offset in (30, 14, 7)] == [
+        "a@example.com", "b@example.com", "c@example.com",
+    ]
+    assert [grouped[offset].iloc[0].Driver for offset in (30, 14, 7)] == [
+        "Driver 30", "Driver 14", "Driver 7",
+    ]
+
+
+def test_sent_reminders_for_day_includes_scheduled_and_special_reminders():
+    events = pd.DataFrame([
+        {"ts": "2026-10-25T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-30",
+         "payload": {"kind": "scheduled", "offset_days": 30, "email_to": "a@example.com"}},
+        {"ts": "2026-10-25T09:01:00", "event_type": "REMINDER_SENT", "case_id": "case-overdue",
+         "payload": {"kind": "overdue", "email_to": "b@example.com"}},
+        {"ts": "2026-10-25T09:02:00", "event_type": "REMINDER_SENT", "case_id": "case-none",
+         "payload": {"kind": "no_insurance", "email_to": "c@example.com"}},
+        {"ts": "2026-10-26T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-30",
+         "payload": {"kind": "scheduled", "offset_days": 30, "email_to": "a@example.com"}},
+    ])
+    cases = pd.DataFrame([
+        {"case_id": "case-30", "subject_key": "VEH-30", "expiry_date": "2026-11-24",
+         "attrs": {"driver_name": "Driver 30"}},
+        {"case_id": "case-overdue", "subject_key": "VEH-OVERDUE", "expiry_date": "2026-10-20",
+         "attrs": {"driver_name": "Overdue Driver"}},
+        {"case_id": "case-none", "subject_key": "VEH-NONE", "expiry_date": None,
+         "attrs": {"driver_name": "Uninsured Driver"}},
+    ])
+
+    sent = dashboard.sent_reminders_for_day(events, cases, "2026-10-25")
+
+    assert sent["Reminder"].tolist() == ["D-30", "Overdue", "No insurance"]
+    assert sent["Driver"].tolist() == ["Driver 30", "Overdue Driver", "Uninsured Driver"]
+    assert sent["Email"].tolist() == ["a@example.com", "b@example.com", "c@example.com"]
+
+
+def test_sent_reminders_in_range_filters_inclusive_dates_and_uses_sent_details():
+    events = pd.DataFrame([
+        {"ts": "2026-11-01T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-legacy",
+         "payload": {"kind": "scheduled", "offset_days": 30, "email_to": "old@example.com"}},
+        {"ts": "2026-11-02T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-legacy",
+         "payload": {"kind": "scheduled", "offset_days": 14, "email_to": "legacy@example.com"}},
+        {"ts": "2026-11-08T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-edited",
+         "payload": {
+             "kind": "scheduled", "offset_days": 7, "email_to": "edited@example.com",
+             "driver_name": "Edited Name", "vehicle": "SENT-PLATE", "expiry": "2027-01-08",
+         }},
+        {"ts": "2026-11-09T09:00:00", "event_type": "REMINDER_SENT", "case_id": "case-edited",
+         "payload": {"kind": "scheduled", "offset_days": 7, "email_to": "later@example.com"}},
+    ])
+    cases = pd.DataFrame([
+        {"case_id": "case-legacy", "subject_key": "LEGACY-PLATE", "expiry_date": "2026-12-01",
+         "attrs": {"driver_name": "Legacy Name"}},
+        {"case_id": "case-edited", "subject_key": "CASE-PLATE", "expiry_date": "2026-12-01",
+         "attrs": {"driver_name": "Case Name"}},
+    ])
+
+    sent = dashboard.sent_reminders_in_range(events, cases, "2026-11-02", "2026-11-08")
+
+    assert sent["Driver"].tolist() == ["Legacy Name", "Edited Name"]
+    assert sent["Vehicle"].tolist() == ["LEGACY-PLATE", "SENT-PLATE"]
+    assert sent["Email"].tolist() == ["legacy@example.com", "edited@example.com"]
+    assert sent["Expiry"].tolist() == ["2026-12-01", "2027-01-08"]
+    assert sent["Reminder"].tolist() == ["D-14", "D-7"]
 
 
 def test_backlog_snapshots_accumulate_per_day(review):
@@ -228,3 +315,139 @@ def test_the_streamlit_app_runs_and_an_officer_can_approve_from_it(tmp_path, mon
     assert review.casebook().get(target["case_id"])["status"] == states.CLOSED
     events = review.store.require("ops.case_events")
     assert (events[(events.case_id == target["case_id"]) & (events.event_type == "APPROVED")].actor == "officer.app").all()
+
+
+def test_selecting_a_case_does_not_reopen_the_reminder_dialog(tmp_path, monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(st, "dataframe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "bar_chart", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "image", lambda *args, **kwargs: None)
+    review = build_review_world(tmp_path)
+    svc = ReviewService(review, OFFICER)
+    draft = svc.reminder_drafts()[0]
+    target_case = svc.queue()["case_id"].iloc[0]
+    monkeypatch.setenv("CDG_DATA_ROOT", str(review.root))
+    monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
+    app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+
+    reminder_input_key = f"reminder_to_{draft['draft_id']}"
+    at.button(key=f"review_reminder_{draft['draft_id']}").click().run()
+    assert any(item.key == reminder_input_key for item in at.text_input)
+    at.selectbox(key="case_choice").select(target_case).run()
+
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert not any(item.key == reminder_input_key for item in at.text_input)
+
+
+def test_send_all_does_not_open_the_reminder_dialog(tmp_path, monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(st, "dataframe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "bar_chart", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "image", lambda *args, **kwargs: None)
+    ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm())
+    vehicle = make_plate(602)
+    load_vehicles(ctx, [dict(veh=vehicle, name="SEND ALL DRIVER", expiry="2026-11-24", email="sendall@example.com")])
+    run_day(ctx, "2026-10-25")
+    draft = ReviewService(ctx, OFFICER).reminder_drafts()[0]
+    assert draft["can_send"]
+
+    monkeypatch.setenv("CDG_DATA_ROOT", str(ctx.root))
+    monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
+    app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+    at.session_state["open_reminder_dialog"] = True
+    at.button(key="send_all_reminders").click().run()
+
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert not any(item.key == f"reminder_to_{draft['draft_id']}" for item in at.text_input)
+
+
+def test_automatic_reminder_toggle_sends_valid_pending_drafts(tmp_path, monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(st, "dataframe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "bar_chart", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "image", lambda *args, **kwargs: None)
+    ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm())
+    valid, issue = make_plate(605), make_plate(606)
+    load_vehicles(ctx, [
+        dict(veh=valid, name="VALID DRIVER", expiry="2026-11-24", email="valid@example.com"),
+        dict(veh=issue, name="MISSING EMAIL", expiry="2026-11-24", email=None),
+    ])
+    run_day(ctx, "2026-10-25")
+
+    monkeypatch.setenv("CDG_DATA_ROOT", str(ctx.root))
+    monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
+    app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+    drafts = ReviewService(ctx, OFFICER).reminder_drafts()
+    valid_draft = next(draft for draft in drafts if draft["vehicle"] == valid)
+    issue_draft = next(draft for draft in drafts if draft["vehicle"] == issue)
+    assert not any(button.label == "Resolve" for button in at.button)
+    assert not at.button(key=f"send_reminder_{valid_draft['draft_id']}").disabled
+    assert at.button(key=f"send_reminder_{issue_draft['draft_id']}").disabled
+    at.toggle(key="automatic_reminders_toggle").set_value(True).run()
+
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert len(sent_to(ctx, "valid@example.com")) == 1
+    assert len(ctx.mailbox.outbox()) == 1
+    assert len(ReviewService(ctx, OFFICER).reminder_drafts()) == 1
+    assert ReviewService(ctx, OFFICER).reminder_drafts()[0]["issues"] == ["Driver email address"]
+
+
+def test_bulk_reminder_buttons_only_send_their_own_group(tmp_path, monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(st, "dataframe", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "bar_chart", lambda *args, **kwargs: None)
+    monkeypatch.setattr(st, "image", lambda *args, **kwargs: None)
+    ctx = build_context(root=tmp_path, run_date="2026-10-25", llm=StubLlm())
+    old_vehicle, current_vehicle = make_plate(603), make_plate(604)
+    load_vehicles(ctx, [
+        dict(veh=old_vehicle, name="ROLLED DRIVER", expiry="2026-11-24", email="rolled@example.com"),
+        dict(veh=current_vehicle, name="CURRENT DRIVER", expiry="2026-11-25", email="current@example.com"),
+    ])
+    run_day(ctx, "2026-10-25")
+    run_day(ctx, "2026-10-26")
+    drafts = ReviewService(ctx, OFFICER).reminder_drafts()
+    old_draft = next(draft for draft in drafts if draft["vehicle"] == old_vehicle)
+    current_draft = next(draft for draft in drafts if draft["vehicle"] == current_vehicle)
+    assert old_draft["created_at"].startswith("2026-10-25")
+    assert current_draft["created_at"].startswith("2026-10-26")
+    assert old_draft["can_send"] and current_draft["can_send"]
+
+    monkeypatch.setenv("CDG_DATA_ROOT", str(ctx.root))
+    monkeypatch.setenv("CDG_RUN_DATE", "2026-10-26")
+    app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
+    at = AppTest.from_file(str(app), default_timeout=60).run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+    at.button(key="send_all_reminders").click().run()
+
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert len(sent_to(ctx, "current@example.com")) == 1
+    assert sent_to(ctx, "rolled@example.com") == []
+    assert [draft["draft_id"] for draft in ReviewService(ctx, OFFICER).reminder_drafts()] == [old_draft["draft_id"]]
+
+    reminder_input_key = f"reminder_to_{old_draft['draft_id']}"
+    at.button(key=f"review_reminder_{old_draft['draft_id']}").click().run()
+    assert any(item.key == reminder_input_key for item in at.text_input)
+    at.button(key="send_all_pending_reminders").click().run()
+    assert not at.exception, [str(e.value) for e in at.exception]
+    assert not any(item.key == reminder_input_key for item in at.text_input)
+    assert "open_reminder_dialog" not in at.session_state
+    assert "edit_reminder" not in at.session_state
+    assert "resolve_reminder" not in at.session_state
+    assert len(sent_to(ctx, "rolled@example.com")) == 1
+    assert ReviewService(ctx, OFFICER).reminder_drafts() == []
+
+

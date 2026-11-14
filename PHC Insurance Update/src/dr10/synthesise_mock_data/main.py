@@ -2,7 +2,7 @@
 
     load_mock_fms        mock_data/fms/*.csv (drivers, vehicles, insurance policies)  ->  the mock FMS database
     load_test_documents  the 9 CDG test-pack documents  ->  the DR mailbox, one driver email per document
-    seed_cases           the state of the world BEFORE today's pipeline: one case per vehicle on the FMS list, the reminders already sent,
+    seed_cases           the state of the world BEFORE today's pipeline: one case per vehicle on the FMS list, reminder drafts,
                          the call list already built. The test documents are NOT read yet: they sit in the mailbox as pending mail.
     clear                empty everything DR-10 wrote (tables, mock FMS, mailbox, stored documents) so a demo can start from nothing
     setup                load_mock_fms + load_test_documents + seed_cases, idempotent: a database that already holds records is left alone unless reset=True
@@ -52,7 +52,7 @@ def load_test_documents(ctx: Context) -> dict[str, Any]:
 
 
 def seed_cases(ctx: Context) -> dict[str, Any]:
-    """Open the cases and send the reminders (steps 1-2 of the daily run) so the app already shows an ongoing operation.
+    """Open the cases and create reminder drafts (steps 1-2 of the daily run) so the app already shows an ongoing operation.
     Reading the mailbox (step 3) is what the daily run does next. Re-running creates nothing twice."""
     from ..app import reporting
     from ..ingestion.main import run_fms_query
@@ -80,6 +80,9 @@ def clear(ctx: Context) -> dict[str, Any]:
         if ctx.store.exists(f"dr10.{name}"):
             ctx.store.delete_where(f"dr10.{name}")
             cleared.append(f"dr10.{name}")
+    if ctx.store.exists("ops.reminder_settings"):
+        ctx.store.delete_where("ops.reminder_settings", "workflow", "dr10")
+        cleared.append("ops.reminder_settings")
     for name in SHARED_TABLES:
         if ctx.store.exists(f"ops.{name}"):
             ctx.store.delete_where(f"ops.{name}", "workflow", WORKFLOW)
@@ -92,4 +95,6 @@ def clear(ctx: Context) -> dict[str, Any]:
 
 
 def setup(ctx: Context, reset: bool = False) -> dict[str, Any]:
+    from ..ingestion.reminders import ensure_automation_setting
+    ensure_automation_setting(ctx)
     return load_data(ctx, reset)
