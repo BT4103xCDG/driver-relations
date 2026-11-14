@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,8 @@ from typing import Any
 import pandas as pd
 
 from cdg_common.buckets import DISPLAY_NAME as BUCKET_COLUMN
+from cdg_common.cases import ConcurrentCaseUpdate
+from cdg_common.storage import StoreBusy
 
 from .. import states
 from ..actions import main as officer
@@ -74,6 +77,18 @@ def local_file(uri: str | None) -> Path | None:
         return target
     except Exception:                                               # noqa: BLE001  (no access / file gone: the page says "no document on file")
         return None
+
+
+@contextmanager
+def _friendly_clash():
+    """Turn a write clash into the officer-facing ActionError the app already shows."""
+    try:
+        yield
+    except ConcurrentCaseUpdate as err:
+        raise officer.ActionError(f"Someone else changed {', '.join(err.case_ids)} a moment ago, so nothing was saved. "
+                                  "Reload the page and try again.") from err
+    except StoreBusy as err:
+        raise officer.ActionError("The system is saving another change right now, so nothing was saved. Try again in a few seconds.") from err
 
 
 class ReviewService:
@@ -157,21 +172,42 @@ class ReviewService:
         img.save(buf, "PNG")
         return buf.getvalue()
 
+    # ---- health -----------------------------------------------------------------------------------------------------------------------------------------------
+    def health(self) -> list[str]:
+        """What an officer should know is waiting or paused, as sentences for a banner (empty when all is well)."""
+        notes = []
+        docs = self.ctx.store.read(BRONZE_DOCS)
+        waiting = 0 if docs is None or docs.empty else int((~docs["extracted"].astype(bool)).sum())
+        available = getattr(self.ctx.llm, "available", False)                 # a method on the real client, a flag on the stand-ins
+        if waiting and not (available() if callable(available) else available):
+            notes.append(f"{waiting} document(s) are waiting to be read: the language model is not reachable or today's budget is used up. "
+                         "They are read automatically once it is back.")
+        elif waiting:
+            notes.append(f"{waiting} document(s) arrived since the last run and are read at the next daily run.")
+        stuck = [c["case_id"] for c in self.ctx.casebook().all() if c["attrs"].get("pending_approval")]
+        if stuck:
+            notes.append(f"{len(stuck)} approval(s) stopped part-way ({', '.join(stuck[:3])}{'…' if len(stuck) > 3 else ''}). "
+                         "Approve again, or the next daily run finishes them: nothing is approved or emailed twice.")
+        return notes
+
     # ---- actions (all recorded under the officer's id) ------------------------------------------------------------------------------------------------------
     def approve(self, case_id: str, edits: dict[str, Any] | None = None) -> dict[str, Any]:
-        return officer.approve(self.ctx, case_id, self.officer, edits)
+        with _friendly_clash():
+            return officer.approve(self.ctx, case_id, self.officer, edits)
 
     def bulk_approve(self, case_ids: list[str]) -> dict[str, Any]:
         return officer.bulk_approve(self.ctx, case_ids, self.officer)
 
     def request_resubmission(self, case_id: str, reasons: list[str], note: str = "") -> dict[str, Any]:
-        return officer.request_resubmission(self.ctx, case_id, self.officer, reasons, note)
+        with _friendly_clash():
+            return officer.request_resubmission(self.ctx, case_id, self.officer, reasons, note)
 
     def bulk_deassociate(self, case_ids: list[str]) -> dict[str, Any]:
         return officer.deassociate(self.ctx, case_ids, self.officer)
 
     def escalate(self, case_id: str, note: str = "") -> None:
-        officer.escalate(self.ctx, case_id, self.officer, note)
+        with _friendly_clash():
+            officer.escalate(self.ctx, case_id, self.officer, note)
 
     def driver_logged_out(self, case_id: str) -> str | None:
         """The officer called the driver, who has now logged out of the Driver App: the de-association is tried again.
@@ -206,7 +242,8 @@ class ReviewService:
         store.write(ROUTES, routes[routes["doc_key"] != doc_key])
         book = self.ctx.casebook()
         book.transition(case_id, states.DOC_RECEIVED, actor=self.officer, reason=f"linked {doc_key}", event_type="DOC_RECEIVED", idem_key=f"link:{doc_key}")
-        book.flush()
+        with _friendly_clash():
+            book.flush()
         return route_pending(self.ctx)
 
     # ---- reminder drafts --------------------------------------------------------------------------------------------------------------------------------

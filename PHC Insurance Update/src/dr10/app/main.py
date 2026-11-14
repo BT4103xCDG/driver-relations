@@ -116,6 +116,8 @@ def get_context(root: str | None, run_date: str | None):
 ctx = get_context(os.environ.get("CDG_DATA_ROOT"), os.environ.get("CDG_RUN_DATE"))
 officer_id = st.sidebar.text_input("Officer id", os.environ.get("CDG_OFFICER", CFG.get("app.default_officer", "officer.demo")), key="officer")
 svc = ReviewService(ctx, officer_id)
+for note in svc.health():                                                    # waiting documents, paused model, approvals to finish
+    st.warning(note)
 st.sidebar.caption(f"Run date {ctx.run_date}")
 counts = svc.counts()
 for status in QUEUE_STATES:
