@@ -1,4 +1,8 @@
-"""First SMS planning and draft text only; no gateway, sending or write-back."""
+"""First SMS planning and draft text; sending is in activity_steps.run_automatic_steps.
+
+The first SMS is due from its planned date (expiry minus the SMS_BULK_1 offset, 60 days). A run that misses the
+date sends it on the next run (catch-up), until the driver reaches the call stage (expiry minus the CALL offset,
+14 days): from then the officer call takes over and no first SMS is sent."""
 from datetime import date, timedelta
 
 import pandas as pd
@@ -17,6 +21,7 @@ def build_reminder_preview(worklist: pd.DataFrame, combined: pd.DataFrame,
     steps = [step for step in config.reminder_steps("dr13", config.get("dr13.reminder_profile"))
              if step["step"] == "SMS_BULK_1"]
     offset = int(steps[0]["offset_days"]) if steps else None
+    call_offset = call_stage_days(config)
     rows = []
     for driver in worklist.to_dict("records"):
         evaluation = indexed[driver["driver_id"]]
@@ -42,10 +47,20 @@ def build_reminder_preview(worklist: pd.DataFrame, combined: pd.DataFrame,
                        "Please arrange renewal before expiry. If you have already renewed, please contact your Driver Relations officer.")
             if "MEDICAL_REQUIRED" in evaluation["Flags"]:
                 message += " Please contact your officer to confirm any medical examination requirements."
-        timing = ("Not scheduled" if planned_date is None else "Scheduled today" if planned_date == run_date
-                  else "Future" if planned_date > run_date else "Schedule date passed; check message history")
+        timing = ("Not scheduled" if planned_date is None else "Future" if planned_date > run_date
+                  else "Call stage reached: no SMS" if call_offset is not None and run_date >= expiry - timedelta(days=call_offset)
+                  else "Due today" if planned_date == run_date else "Catch-up (date passed)")
         rows.append({"driver_id": driver["driver_id"], "Driver": driver["Name"], "Entity": driver["Entity"],
                      "Preview result": disposition, "Reason": reason, "FMS expiry": expiry,
                      "First SMS planned date": planned_date, "Schedule timing": timing,
                      "Message preview": message})
     return pd.DataFrame(rows)
+
+
+DUE_TIMINGS = ("Due today", "Catch-up (date passed)")
+
+
+def call_stage_days(config):
+    steps = [step for step in config.reminder_steps("dr13", config.get("dr13.reminder_profile"))
+             if step["step"] == "CALL"]
+    return int(steps[0]["offset_days"]) if steps else None

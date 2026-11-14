@@ -1,0 +1,10 @@
+# Dependencies of the DR-13 Databricks App (app.yaml). Kept in step with "Vocational License (Taxi) Update/requirements.txt",
+# without playwright: the live OneMotoring check opens a local browser and is hidden in the app.
+pandas>=2.2,<3
+openpyxl>=3.1,<4
+pyarrow>=15
+streamlit>=1.51,<2
+altair>=5,<7
+databricks-sdk>=0.60
+beautifulsoup4>=4.12,<5
+PyYAML>=6,<7

@@ -59,3 +59,9 @@ storage:
   local_data_dir: work/simulated_fms
 databricks:
   local_data_dir: /tmp/cdg_dr13
+  # The app mirrors its local data to Delta tables in <catalog>.<schema> through the
+  # SQL warehouse in DATABRICKS_WAREHOUSE_ID. $DR13_CATALOG / $CDG_CATALOG and
+  # $DR13_SCHEMA override these. The schema must already exist.
+  catalog: workspace
+  schema: dr13
+  mirror_interval_seconds: 5

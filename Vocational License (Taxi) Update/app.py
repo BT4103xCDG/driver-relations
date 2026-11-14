@@ -11,10 +11,12 @@ import pandas as pd
 import streamlit as st
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+HORIZON = 60                      # days ahead the app always checks (the D-60 first SMS)
+VIEW_WINDOWS = [7, 14, HORIZON]   # sidebar periods: they filter what is shown, not what is checked
 # Shared/Common locally; Common/ at the top of the driver-relations repo.
 sys.path[:0] = [str(Path(__file__).resolve().parent / "src"), str(PROJECT_ROOT / "Shared" / "Common"), str(PROJECT_ROOT / "Common")]
 
-from dr13.activity_steps import prepare_fms_worklist, verify_worklist, renewal_requirements_table, evaluate_worklist, check_tpp_worklist, tpp_table, evaluate_combined_worklist, reminder_preview, send_simulated_reminders, simulated_message_history, persist_workflow_history, followup_plan, record_followup_outcome, outstanding_worklist, insights_data, officer_review_cases, saved_fms_record
+from dr13.activity_steps import prepare_fms_worklist, verify_worklist, renewal_requirements_table, evaluate_worklist, check_tpp_worklist, tpp_table, evaluate_combined_worklist, reminder_preview, send_simulated_reminders, run_automatic_steps, simulated_message_history, persist_workflow_history, followup_plan, record_followup_outcome, outstanding_worklist, insights_data, officer_review_cases, saved_fms_record
 from dr13.officer_review_ui import render_officer_review
 from dr13.officer_decisions import submit_decision, decision_history
 from dr13.dashboard_ui import render_insights
@@ -22,6 +24,7 @@ from dr13.followup_history import OUTCOMES, read_followup_history, with_recorded
 from dr13.case_history import read_history
 from dr13.demo_progression import SCENARIOS, scenario_settings, selected_scenario, set_demo_scenario
 from dr13.rechecks import pending_rechecks, read_rechecks, recheck_claim
+from dr13.labels import outcome as outcome_label
 from cdg_common.config import Config
 from dr13.runtime import build_runtime
 from dr13.storage_access import remote_settings, backend_for_root
@@ -46,27 +49,31 @@ with trace_page() as interaction:
         st.stop()
     today = runtime.run_date
 
-    # Databricks App: work on local disk, back up to a Unity Catalog volume in the background.
+    # Databricks App: work on local disk, mirror changes to Delta tables through the SQL warehouse in the background.
     @st.cache_resource
-    def volume_state(root, volume_dir):
+    def delta_state(root, catalog, schema):
+        from dr13.delta_state import DeltaState, Warehouse
         from dr13.fms_input import seed_source
         from dr13.fms_setup import initialise_local_fms
         from dr13.real_drivers import real_drivers_path
-        from dr13.volume_state import VolumeState
-        state = VolumeState(root, volume_dir)
+        state = DeltaState(root, Warehouse.from_environment(runtime.config),
+                           interval=float(runtime.config.get("databricks.mirror_interval_seconds", 5)))
         activity = PROJECT_ROOT / "Vocational License (Taxi) Update"
         state.outcome = state.restore_or_seed(lambda target: initialise_local_fms(
             seed_source(activity), target, real_drivers=real_drivers_path(activity), run_date=today))
         return state.start()
 
     app_state = None
-    if os.environ.get("DR13_STATE_VOLUME"):
+    on_databricks_app = bool(os.environ.get("DATABRICKS_WAREHOUSE_ID") or os.environ.get("DATABRICKS_APP_NAME"))
+    if os.environ.get("DATABRICKS_WAREHOUSE_ID") and not remote_settings():
+        from dr13.delta_state import Warehouse
+        target = Warehouse.from_environment(runtime.config)
         try:
-            with st.spinner("Restoring saved DR-13 data..."):
-                app_state = volume_state(str(runtime.root), os.environ["DR13_STATE_VOLUME"])
+            with st.spinner(f"Restoring saved DR-13 data from {target.namespace}..."):
+                app_state = delta_state(str(runtime.root), target.catalog, target.schema)
         except Exception as error:
-            st.error(f"Could not restore saved data from {os.environ['DR13_STATE_VOLUME']}: {error}")
-            st.info("Nothing was seeded or overwritten. Check the app's volume permission, then reload.")
+            st.error(f"Could not restore saved data from {target.namespace}: {error}")
+            st.info("Nothing was seeded or overwritten. Check the app's warehouse and schema permissions, then reload.")
             st.stop()
 
     @st.cache_resource
@@ -85,10 +92,15 @@ with trace_page() as interaction:
         else:
             st.caption("Loaded data is cached in memory for up to 5 minutes. Refresh worklist fetches current data; saves go directly to Databricks.")
     elif app_state:
-        backup = f"last backup {app_state.last_backup[11:19]}" if app_state.last_backup else "no changes to back up yet"
-        st.caption(f"Storage: Databricks App disk · backed up to {os.environ['DR13_STATE_VOLUME']} every few seconds ({backup})")
-        if app_state.last_error:
-            st.warning(f"Latest volume backup failed and will be retried: {app_state.last_error}")
+        backup = f"last saved {app_state.last_backup[11:19]}" if app_state.last_backup else "no changes to save yet"
+        st.caption(f"Storage: Databricks App disk · mirrored to Delta tables in {app_state.warehouse.namespace} "
+                   f"every few seconds ({backup})")
+        for warning in app_state.warnings:
+            st.warning(warning)
+        if app_state.superseded:
+            st.error(app_state.last_error)
+        elif app_state.last_error:
+            st.warning(f"Latest Delta mirror failed and will be retried: {app_state.last_error}")
     else:
         st.caption("Storage: local files on this computer")
 
@@ -96,11 +108,12 @@ with trace_page() as interaction:
         st.header("Worklist settings")
         if runtime.simulated_date:
             st.write(f"Simulation date: **{today:%d %b %Y}**")
-            st.caption("CDG_RUN_DATE / project configuration. Audit timestamps still use actual Singapore time.")
         else:
             st.write(f"Today in Singapore: **{today:%d %b %Y}**")
         entity = st.selectbox("Entity", ["All entities", "Comfort", "CityCab", "Real Drivers"], key="worklist_entity")
-        window = st.selectbox("Expiring within", [7, 14, 30, 60], format_func=lambda n: f"Next {n} days", key="worklist_window")
+        if st.session_state.get("worklist_window") not in (None, *VIEW_WINDOWS):
+            st.session_state.pop("worklist_window")       # e.g. the removed 30-day option
+        window = st.selectbox("Expiring within", VIEW_WINDOWS, format_func=lambda n: f"Next {n} days", key="worklist_window")
         if st.button("Refresh worklist", key="refresh_worklist"):
             st.session_state.pop("onemotoring_batch", None)
             st.session_state.pop("tpp_batch", None)
@@ -117,8 +130,9 @@ with trace_page() as interaction:
     scenario_database = data_root / "analytics" / "demo_scenarios.sqlite3"
     try:
         with st.spinner("Loading FMS records from Databricks..." if storage_connection and not prepared_mode else "Loading FMS records..."):
+            # Processing always covers the full horizon; the sidebar period only filters what is shown.
             records, worklist, missing_expiry = prepare_fms_worklist(
-                PROJECT_ROOT, today, window, entities, data_root=data_root)
+                PROJECT_ROOT, today, HORIZON, entities, data_root=data_root)
     except (KeyError, RuntimeError, ValueError, OSError) as error:
         if storage_connection:
             st.error(f"Could not read Databricks FMS records: {error}")
@@ -131,76 +145,104 @@ with trace_page() as interaction:
             st.text(str(error))
         st.stop()
 
-    fms_tab, onemotoring_tab, tpp_tab, moobicast_tab, review_tab, outstanding_tab, history_tab, insights_tab = st.tabs(["FMS", "OneMotoring", "Traffic Police", "Moobicast", "Officer review", "Outstanding cases", "Case history", "Insights"], **({"on_change": "rerun", "key": "workflow_tab"} if storage_connection else {}))
+    view = worklist.loc[worklist["DAYS_TO_EXPIRY"] <= window] if not worklist.empty else worklist
+    view_ids = set(view["driver_id"])
 
-    interaction.identify(tab=st.session_state.get("workflow_tab", "FMS"),entity=entity,expiry_days=window)
+    def in_view(rows):
+        """Rows (a DataFrame or a list of dicts) for drivers inside the sidebar period."""
+        if isinstance(rows, pd.DataFrame):
+            return rows.loc[rows["driver_id"].isin(view_ids)]
+        return [row for row in rows if row["driver_id"] in view_ids]
+
+    # Officer work first, then what the app checked, then records and reports (the To-Be view, laid out like DR-10).
+    # Only the display order changes: the tab bodies below still run in workflow order, so the OneMotoring and
+    # Traffic Police results exist before Officer review uses them.
+    review_tab, outstanding_tab, moobicast_tab, fms_tab, onemotoring_tab, tpp_tab, insights_tab = st.tabs(["Officer review", "Outstanding cases", "Moobicast", "FMS", "OneMotoring", "Traffic Police", "Insights"], **({"on_change": "rerun", "key": "workflow_tab"} if storage_connection else {}))
+
+    interaction.identify(tab=st.session_state.get("workflow_tab", "Officer review"),entity=entity,expiry_days=window)
 
     if not storage_connection or fms_tab.open:
         with fms_tab:
-            st.subheader(f"Expiring {today:%d %b %Y} to {end_date:%d %b %Y}")
-            st.caption("Both dates are included. The range filters the expiry currently recorded in FMS.")
-            total, selected, missing = st.columns(3)
-            total.metric("FMS drivers in selected entities", len(records))
-            selected.metric("Drivers in expiry window", len(worklist))
-            missing.metric("Missing expiry date", len(missing_expiry))
+            def plain(values):
+                """FMS codes in plain words: HIRER -> Hirer, PENDING_EXIT -> Pending exit."""
+                return values.astype("string").str.replace("_", " ").str.capitalize()
 
-            labels = {"Name": "Driver", "Entity": "Entity", "Driver_Type": "Driver type",
-                      "Status": "FMS engagement status", "VL_Expiry_Date": "FMS licence expiry",
-                      "DAYS_TO_EXPIRY": "Days remaining"}
-            if worklist.empty:
-                st.info("No drivers have an FMS licence expiry in this range. Try another entity or a longer window.")
+            def readable_time(values):
+                parsed = pd.to_datetime(values.astype("string").str[:19], errors="coerce")
+                return parsed.dt.strftime("%d %b %Y %H:%M").fillna(values.astype("string"))
+
+            st.subheader(f"Licences expiring in the next {window} days")
+            st.caption(f"{today:%d %b} – {end_date:%d %b %Y}, from FMS. The app checks every driver expiring in the next "
+                       f"{HORIZON} days; the sidebar period only changes this list.")
+            overdue_count = int((view["DAYS_TO_EXPIRY"] < 0).sum()) if not view.empty else 0
+            numbers = st.columns(4 if overdue_count else 3)
+            numbers[0].metric("Drivers in FMS", len(records))
+            numbers[1].metric("Expiring in this period", len(view) - overdue_count)
+            numbers[2].metric("Missing expiry date", len(missing_expiry))
+            if overdue_count:
+                numbers[3].metric("Expired, case still open", overdue_count)
+
+            labels = {"Name": "Driver", "Entity": "Entity", "Driver_Type": "Driver type", "Status": "FMS status",
+                      "VL_Expiry_Date": "Licence expiry", "DAYS_TO_EXPIRY": "Days left"}
+            if view.empty:
+                st.info("No drivers have a licence expiry in this period. Try another entity or a longer period in the sidebar.")
             else:
-                st.dataframe(worklist[list(labels)].rename(columns=labels), hide_index=True, width="stretch",
-                             column_config={"FMS licence expiry": st.column_config.DateColumn(format="DD MMM YYYY"),
-                                            "Days remaining": st.column_config.NumberColumn(format="%d")})
+                table = view[list(labels)].assign(Driver_Type=plain(view["Driver_Type"]), Status=plain(view["Status"]))
+                st.dataframe(table.rename(columns=labels), hide_index=True, width="stretch",
+                             column_config={"Licence expiry": st.column_config.DateColumn(format="DD MMM YYYY"),
+                                            "Days left": st.column_config.NumberColumn(format="%d")})
+                st.caption("Resigned or pending-exit drivers are listed but get no SMS or calls."
+                           + (" Drivers with negative days left have an expired licence: unless OneMotoring shows a renewal, "
+                              "the vehicle is returned urgently (Outstanding cases)." if overdue_count else ""))
 
-            st.caption("Engagement status is not licence validity. This list does not yet decide who should receive a reminder.")
-            with st.expander(f"Review missing expiry dates ({len(missing_expiry)})"):
-                if missing_expiry.empty:
-                    st.write("No missing expiry dates in the selected entities.")
+            if not missing_expiry.empty:
+                st.warning(f"**{len(missing_expiry)} drivers have no licence expiry in FMS, so the app cannot check them.** "
+                           "Add the expiry in FMS.")
+                with st.expander(f"Drivers with no licence expiry ({len(missing_expiry)})"):
+                    st.dataframe(missing_expiry[["Name", "Entity", "Driver_Type", "Status"]].assign(
+                        Driver_Type=plain(missing_expiry["Driver_Type"]), Status=plain(missing_expiry["Status"])).rename(columns=labels),
+                        hide_index=True, width="stretch")
+
+            with st.expander("Look up a driver's FMS record"):
+                st.caption("Read-only. Any driver in the selected entities.")
+                if records.empty:
+                    st.info("No FMS drivers in the selected entities.")
                 else:
-                    st.write("These drivers are excluded from the dated worklist because their FMS expiry is missing.")
-                    st.dataframe(missing_expiry[["Name", "Entity", "Driver_Type", "Status"]].rename(columns=labels),
-                                 hide_index=True, width="stretch")
+                    fms_choices = records.sort_values(["Name", "Entity"], kind="stable").set_index("driver_id").to_dict("index")
+                    lookup_id = st.selectbox("Driver", list(fms_choices), key="saved_fms_driver",
+                                            format_func=lambda key: f"{fms_choices[key]['Name']} ({fms_choices[key]['Entity']})")
+                    stored_record, stored_audit = saved_fms_record(data_root, lookup_id)
 
-
-            st.subheader("Saved FMS record lookup")
-            st.caption("Read directly from the saved simulated FMS tables. Includes drivers outside the expiry window; the entity filter still applies.")
-            if records.empty:
-                st.info("No FMS drivers in the selected entities.")
-            else:
-                fms_choices = records.sort_values(["Name", "Entity"], kind="stable").set_index("driver_id").to_dict("index")
-                lookup_id = st.selectbox("Look up a saved FMS driver", list(fms_choices), key="saved_fms_driver",
-                                        format_func=lambda key: f"{fms_choices[key]['Name']} ({fms_choices[key]['Entity']})")
-                stored_record, stored_audit = saved_fms_record(data_root, lookup_id)
-                display_fields = {"Name": "Driver", "Entity": "Entity", "VL_Expiry_Date": "Saved licence expiry",
-                                  "UPDATE_STATUS_FMS": "Saved update status", "UPDATE_DT_FMS": "Saved update timestamp (Singapore)"}
-                def saved_value(key):
-                    value = stored_record.get(key)
-                    if value is None or pd.isna(value):
-                        return "Not recorded"
-                    if key == "VL_Expiry_Date":
-                        return pd.Timestamp(value).strftime("%d %b %Y")
-                    return str(value)
-                st.dataframe(pd.DataFrame([{"Field": label, "Saved value": saved_value(key)}
-                                          for key, label in display_fields.items()]), hide_index=True, width="stretch")
-                st.write("**FMS update audit**")
-                if stored_audit.empty:
-                    st.info("No FMS updates by this PoC are recorded for this driver. Existing source status fields may contain historical values.")
-                else:
-                    st.dataframe(stored_audit[["old_expiry", "new_expiry", "outcome", "officer_id", "completed_at"]].rename(columns={
-                        "old_expiry": "Old expiry", "new_expiry": "New expiry", "outcome": "Outcome",
-                        "officer_id": "Approving officer", "completed_at": "Completed at"}), hide_index=True, width="stretch")
-                    successful = stored_audit.loc[stored_audit["outcome"] == "SUCCESS"]
-                    if not successful.empty:
-                        latest_success = successful.iloc[0]
-                        matches = (pd.Timestamp(stored_record["VL_Expiry_Date"]).date() == pd.Timestamp(latest_success["new_expiry"]).date()
-                                   and stored_record.get("UPDATE_STATUS_FMS") == "UPDATED")
-                        if matches:
-                            st.success("Verified read-back: saved FMS expiry and UPDATED status match the latest successful update audit.")
-                        else:
-                            st.warning("The saved FMS record does not match the latest successful update audit. Review before making another change.")
-                st.caption("This lookup does not edit data. The original Excel workbook is unchanged.")
+                    def saved_value(key):
+                        value = stored_record.get(key)
+                        if value is None or pd.isna(value):
+                            return "Not recorded"
+                        if key == "VL_Expiry_Date":
+                            return pd.Timestamp(value).strftime("%d %b %Y")
+                        if key == "UPDATE_STATUS_FMS":
+                            return "Yes" if value == "UPDATED" else str(value).replace("_", " ").capitalize()
+                        return readable_time(pd.Series([value])).iloc[0]
+                    st.dataframe(pd.DataFrame([{"Field": label, "Value": saved_value(key)} for key, label in
+                                               {"VL_Expiry_Date": "Licence expiry", "UPDATE_STATUS_FMS": "Updated by this app",
+                                                "UPDATE_DT_FMS": "Updated at"}.items()]), hide_index=True, width="stretch")
+                    st.write("**Approved changes**")
+                    if stored_audit.empty:
+                        st.caption("No changes approved in this app for this driver.")
+                    else:
+                        st.dataframe(pd.DataFrame({
+                            "Old expiry": pd.to_datetime(stored_audit["old_expiry"]).dt.strftime("%d %b %Y"),
+                            "New expiry": pd.to_datetime(stored_audit["new_expiry"]).dt.strftime("%d %b %Y"),
+                            "Result": plain(stored_audit["outcome"]), "Approved by": stored_audit["officer_id"],
+                            "Completed at": readable_time(stored_audit["completed_at"])}), hide_index=True, width="stretch")
+                        successful = stored_audit.loc[stored_audit["outcome"] == "SUCCESS"]
+                        if not successful.empty:
+                            latest_success = successful.iloc[0]
+                            matches = (pd.Timestamp(stored_record["VL_Expiry_Date"]).date() == pd.Timestamp(latest_success["new_expiry"]).date()
+                                       and stored_record.get("UPDATE_STATUS_FMS") == "UPDATED")
+                            if matches:
+                                st.success("FMS matches the latest approved change.")
+                            else:
+                                st.warning("The FMS record does not match the latest approved change. Review before making another change.")
 
 
     # Opening FMS must not query/write all other screens' histories.
@@ -239,7 +281,7 @@ with trace_page() as interaction:
                      "or not eligible (same expiry as FMS). Scenarios are assigned for demonstration, not inferred from driver records. "
                      "Existing FMS LTA fields are not used as new responses. Evaluations below use these simulated responses.")
             # A visible browser only makes sense on a local machine, not in the Databricks App.
-            if not os.environ.get("DR13_STATE_VOLUME"):
+            if not on_databricks_app:
                 from dr13.live_onemotoring_ui import render_live_onemotoring
                 with st.container(border=True):
                     render_live_onemotoring(worklist, data_root)
@@ -249,7 +291,7 @@ with trace_page() as interaction:
             else:
                 # A new list/date/filter triggers a new batch. Inspection alone does not repeat enquiries.
                 signature = hashlib.sha256(worklist.to_json(date_format="iso").encode()).hexdigest()
-                context = ("shared-workflow-v4", today.isoformat(), entity, window, signature,
+                context = ("shared-workflow-v5", today.isoformat(), entity, signature,
                            prepared["run_id"] if prepared_mode else repr(sorted(scenario_settings(scenario_database).items())))
                 cached = st.session_state.get("onemotoring_batch")
                 if prepared_mode:
@@ -263,53 +305,39 @@ with trace_page() as interaction:
                 st.write(f"**Batch completed:** {len(results)} drivers processed; {received} responses received; "
                          f"{len(results) - received} need attention.")
                 st.caption("Response received means HTML was returned, not that renewal was confirmed.")
-                result_frame = pd.DataFrame(results)
+                result_frame = pd.DataFrame(in_view(results))
                 scenario_labels = {"renewed": "Renewed", "expired_not_eligible": "Not eligible",
                                    "pending_renewal": "Due for renewal"}
                 result_frame["demo_scenario"] = result_frame["demo_scenario"].map(scenario_labels).fillna("No response")
-                st.dataframe(pd.concat([result_frame[["Name", "Entity", "enquiry_status", "demo_scenario"]].rename(columns={
-                    "Name": "Driver", "enquiry_status": "Enquiry outcome", "demo_scenario": "Demo fixture (not an evaluated outcome)"
-                }), renewal_requirements_table(results, worklist)], axis=1), hide_index=True, width="stretch")
-                st.caption("Renewal requirement values are fictional simulated portal responses. Outstanding requirements are flagged in the evaluation below but do not change its result.")
+                with st.expander(f"Portal responses ({len(result_frame)})"):
+                    st.dataframe(pd.concat([result_frame[["Name", "Entity", "enquiry_status", "demo_scenario"]].rename(columns={
+                        "Name": "Driver", "enquiry_status": "Enquiry outcome", "demo_scenario": "Demo fixture (not an evaluated outcome)"
+                    }), renewal_requirements_table(in_view(results), view)], axis=1), hide_index=True, width="stretch")
+                    st.caption("Renewal requirement values are fictional simulated portal responses. Outstanding requirements are flagged in the evaluation below but do not change its result.")
 
                 settings = runtime.config
                 evaluation_frame = evaluate_worklist(worklist, results, today, settings)
                 evaluations = evaluation_frame.set_index("driver_id").to_dict("index")
-                st.subheader("Evaluation")
-                st.caption("Read-only decisions for this selected worklist. No reminders are sent and no FMS records are changed. "
-                           "Age is calculated from DOB, using today and the FMS expiry date. MEDICAL_REQUIRED is a review flag, not proof a medical is overdue.")
-                st.dataframe(evaluation_frame[["Driver", "Entity", "Result", "Reason", "Next action", "Flags"]].replace({"Flags": {"": "None"}}), hide_index=True, width="stretch")
-
-                by_id = {row["driver_id"]: row for row in results}
+                # The OneMotoring evaluation is the app's own rule: shown per driver below and in Officer review / Outstanding cases.
+                by_id = {row["driver_id"]: row for row in in_view(results)} or {row["driver_id"]: row for row in results}
                 driver_id = st.selectbox("Inspect a processed driver", list(by_id), key="lookup_driver",
                                          format_func=lambda key: f"{by_id[key]['Name']} ({by_id[key]['Entity']})")
                 response = by_id[driver_id]
                 evaluation = evaluations[driver_id]
-                st.write(f"**Evaluation: {evaluation['Result']}**")
-                st.write(evaluation['Reason'])
-                st.write(f"Next action: {evaluation['Next action']}")
+                # One line for what the app concluded; the simulated page below carries the details.
+                flags = [flag.strip() for flag in evaluation["Flags"].split(",") if flag.strip()]
+                outstanding_requirements = [flag for flag in flags if not flag.isupper()]   # requirement names, not codes
                 age_today = evaluation["Age today"]
                 age_expiry = evaluation["Age at FMS expiry"]
-                st.caption(f"Age today: {int(age_today) if pd.notna(age_today) else 'Unknown'}; "
-                           f"age at FMS expiry: {int(age_expiry) if pd.notna(age_expiry) else 'Unknown'}. "
-                           f"Flags: {evaluation['Flags'] or 'None'}.")
+                summary = (f"**App reading: {outcome_label(evaluation['Result'])}.** {evaluation['Reason']} "
+                           + (f"Age {int(age_today)} ({int(age_expiry)} at expiry). " if pd.notna(age_today) and pd.notna(age_expiry) else "Age unknown. ")
+                           + (f"Outstanding: {', '.join(outstanding_requirements)}. " if outstanding_requirements else "")
+                           + ("Medical review flag." if "MEDICAL_REQUIRED" in flags else ""))
+                st.info(summary)
                 if response["html"]:
-                    parsed = response["parsed"]
-                    st.write("**Fields extracted from the response**")
-                    st.caption("These are the portal statements used by the evaluation above.")
-                    st.write(f"Renewal eligibility: **{parsed.eligibility}**")
-                    st.write("Information date: " + (parsed.information_date.strftime("%d %b %Y")
-                                                  if parsed.information_date else "Unknown"))
-                    if parsed.licences:
-                        st.dataframe(pd.DataFrame([{
-                            "Licence type": licence.licence_type, "Licence status": licence.status,
-                            "Expiry date": licence.expiry_date.strftime("%d %b %Y") if licence.expiry_date else "Unknown",
-                        } for licence in parsed.licences]), hide_index=True, width="stretch")
-                    for issue in parsed.issues:
+                    for issue in response["parsed"].issues:
                         st.warning(issue)
-                    st.write("**Retrieved simulated portal response**")
-                    st.caption(f"Demo fixture: {scenario_labels[response['demo_scenario']]}. "
-                               "This fixture is illustrative.")
+                    st.caption(f"Simulated OneMotoring page · demo scenario: {scenario_labels[response['demo_scenario']]}")
                     st.html(response["html"])
                     with st.expander("Inspect the returned HTML"):
                         st.code(response["html"], language="html")
@@ -334,7 +362,7 @@ with trace_page() as interaction:
                 st.info("No drivers to check in this worklist.")
                 st.session_state.pop("tpp_batch", None)
             else:
-                tpp_context = ("tpp-v1", today.isoformat(), entity, window,
+                tpp_context = ("tpp-v2", today.isoformat(), entity,
                                hashlib.sha256(worklist.to_json(date_format="iso").encode()).hexdigest())
                 cached_tpp = st.session_state.get("tpp_batch")
                 if prepared_mode:
@@ -343,8 +371,10 @@ with trace_page() as interaction:
                     st.session_state["tpp_batch"] = {"context": tpp_context,
                                                     "results": check_tpp_worklist(worklist, today)}
                 tpp_results = st.session_state["tpp_batch"]["results"]
-                st.dataframe(tpp_table(tpp_results), hide_index=True, width="stretch")
-                st.subheader("Combined licence evaluation")
+                with st.expander(f"Portal responses ({len(in_view(tpp_results))})"):
+                    st.dataframe(tpp_table(in_view(tpp_results)), hide_index=True, width="stretch")
+                # The combined evaluation (OneMotoring + Traffic Police + age) is the app's own rule: it is calculated and
+                # saved here, but shown in Officer review and Outstanding cases, not on this simulated Traffic Police page.
                 combined_results = evaluate_combined_worklist(worklist, results, tpp_results, today, settings)
                 # Widget changes and tab navigation do not create a new observation.
                 # Refresh explicitly revalidates against remote history; failed saves retry.
@@ -357,187 +387,171 @@ with trace_page() as interaction:
                         st.session_state["saved_observation_context"] = observation_context
                     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
                         st.error(f"Case history could not be saved: {error}")
-                st.dataframe(combined_results.drop(columns=["driver_id"]), hide_index=True, width="stretch")
-                st.caption("PoC assumption: accepted driving licence classes are "
-                           + ", ".join(settings.get("dr13.accepted_dl_classes") or []) + ". "
-                   
-                           "A ready-for-review result is not officer approval.")
-                tpp_by_id = {row["driver_id"]: row for row in tpp_results}
+                # Automatic steps (the first SMS today). Repeating them is safe; the context only avoids extra writes.
+                if st.session_state.get("automatic_context") != observation_context:
+                    try:
+                        st.session_state["automatic_run"] = run_automatic_steps(worklist, combined_results, today, settings, data_root)
+                        st.session_state["automatic_context"] = observation_context
+                    except (OSError, ValueError, sqlite3.Error) as error:
+                        st.error(f"Automatic reminders could not be sent: {error}. They will be retried on the next run.")
+                tpp_by_id = {row["driver_id"]: row for row in in_view(tpp_results)} or {row["driver_id"]: row for row in tpp_results}
                 tpp_id = st.selectbox("Inspect a TPP response", list(tpp_by_id), key="tpp_driver",
                                       format_func=lambda key: f"{tpp_by_id[key]['Name']} ({tpp_by_id[key]['Entity']})")
                 tpp_response = tpp_by_id[tpp_id]
-                st.caption(f"Simulated enquiry date: {tpp_response['queried_on']:%d %b %Y}. "
-                           "This is the enquiry date, not an information date stated by the portal.")
+                # The driving-licence reading only; the combined result is shown in Officer review and Outstanding cases.
+                dl_result = combined_results.set_index("driver_id").loc[tpp_id, "Driving licence result"]
+                licence = tpp_response["parsed"]
+                st.info(f"**App reading: {({'DL_VALID': 'Driving licence valid'}).get(dl_result) or outcome_label(dl_result)}.** "
+                        + (f"Traffic Police shows: {licence.status} · class {', '.join(licence.classes) or 'none shown'}." if licence else ""))
                 if tpp_response["html"]:
-                    st.html(tpp_response["html"])
-                    for issue in tpp_response["parsed"].issues:
+                    for issue in licence.issues:
                         st.warning(issue)
+                    st.caption(f"Simulated Traffic Police page · enquiry date {tpp_response['queried_on']:%d %b %Y}")
+                    st.html(tpp_response["html"])
                     with st.expander("Inspect the TPP HTML"):
                         st.code(tpp_response["html"], language="html")
                 else:
-                    st.warning(f"No driving licence response available: {tpp_response['enquiry_status']}.")
-            st.info("Evaluation does not update FMS. Use Officer review for the final approval and simulated update.")
+                    st.warning({"NO_RECORD": "No driving licence record found.",
+                                "MISSING_DOB": "Not checked: no date of birth in FMS.",
+                                "MISSING_IDENTIFIER": "Not checked: no NRIC in FMS.",
+                                "PORTAL_UNAVAILABLE": "The Traffic Police site could not be reached.",
+                                "PORTAL_BLOCKED": "The Traffic Police site needs a human step."}.get(
+                        tpp_response["enquiry_status"], f"No driving licence response: {tpp_response['enquiry_status']}."))
+
+        CLAIM_DEMO = {"renewed": "Renewed (the claim is true)", "pending_renewal": "Not renewed yet (the claim is false)",
+                      "expired_not_eligible": "Not eligible"}
 
         if not storage_connection or moobicast_tab.open:
             with moobicast_tab:
-                st.subheader("Moobicast simulated reminders")
-                st.caption("Local simulation only. No real SMS is sent and no FMS records are changed.")
-                st.write("The first SMS is provisionally scheduled 60 days before expiry. A past schedule date does not mean a message was sent; "
-                         "catch-up sending has not been enabled.")
+                st.caption("Simulation only: no real SMS or calls, and no FMS records are changed.")
+                followup_database = data_root / "analytics" / "followups.sqlite3"
+                sms_database = data_root / "moobicast" / "messages.sqlite3"
+                date_format = st.column_config.DateColumn(format="DD MMM YYYY")
+
+                # 1. Officer work: the D-14 call and the D-7 relief / next-of-kin contact.
+                # The D-1 recovery step is the vehicle return, recorded in Outstanding cases.
+                followups = pd.DataFrame()
+                if not worklist.empty:
+                    followups = in_view(with_recorded_outcomes(followup_plan(worklist, combined_results, today, settings),
+                                                               read_followup_history(followup_database)))
+                    followups = followups.loc[followups["Action"] != "Officer recovery review"]
+                if not followups.empty:
+                    followups = followups.assign(Status=[
+                        "Done" if outcome != "Not recorded" else "Due today" if timing == "Due today"
+                        else "Upcoming" if timing == "Upcoming" else "Overdue: no outcome yet"
+                        for outcome, timing in zip(followups["Latest outcome"], followups["Timing"])])
+                due_now = followups["Status"].isin(["Due today", "Overdue: no outcome yet"]) if not followups.empty else pd.Series(dtype=bool)
+                st.subheader(f"Calls and contacts to make ({int(due_now.sum())} due)")
+                st.caption("Call the driver 14 days before expiry, then the relief driver / next of kin at 7 days if still not renewed. "
+                           "The vehicle return at the exit deadline is recorded in Outstanding cases.")
+                if followups.empty:
+                    st.info("No calls or contacts planned for these drivers.")
+                else:
+                    followup_filter = st.selectbox("Show", ["Due now", "Upcoming", "Done", "All"], key="followup_filter")
+                    visible_followups = (followups.loc[due_now] if followup_filter == "Due now" else followups
+                                         if followup_filter == "All" else followups.loc[followups["Status"] == followup_filter])
+                    all_followup_columns = st.toggle("Show all columns", key="followup_all_columns")
+                    shown_followups = visible_followups.rename(columns={"FMS expiry": "Licence expiry"})
+                    columns = (["Driver", "Entity", "Action", "Due date", "Status", "Latest outcome"] if not all_followup_columns else
+                               ["Driver", "Entity", "Driver type", "Licence expiry", "Action", "Due date", "Status", "Latest outcome", "Reason", "Review note"])
+                    st.dataframe(shown_followups[columns], hide_index=True, width="stretch",
+                                 column_config={"Due date": date_format, "Licence expiry": date_format})
+
+                    recordable = followups.loc[followups["Due date"] <= today]
+                    if not recordable.empty:
+                        st.write("**Record a call or contact outcome**")
+                        plan_by_id = recordable.set_index("Plan ID").to_dict("index")
+                        plan_id = st.selectbox("Call or contact", list(plan_by_id), key="outcome_plan",
+                            format_func=lambda key: f"{plan_by_id[key]['Driver']} · {plan_by_id[key]['Action']} · due {plan_by_id[key]['Due date']:%d %b}")
+                        # Outside the form so choices change immediately with the selected action.
+                        outcome = st.selectbox("Outcome", OUTCOMES[plan_by_id[plan_id]["Action"]], key=f"followup_outcome_{plan_id}")
+                        claim_driver = records.loc[records["driver_id"] == plan_by_id[plan_id]["driver_id"]].iloc[0].to_dict()
+                        demo_choice = None
+                        if outcome == "Driver says renewed":
+                            current_scenario = selected_scenario(claim_driver, scenario_settings(scenario_database))
+                            demo_choice = st.radio("Demo control: what the portal will show", list(CLAIM_DEMO),
+                                index=list(CLAIM_DEMO).index(current_scenario), format_func=CLAIM_DEMO.get,
+                                key=f"claim_demo_{plan_id}", horizontal=True)
+                            st.caption("A simulator setting, not evidence from the driver. It is applied when you save, "
+                                       "then OneMotoring and TPP are rechecked automatically.")
+                        with st.form("record_followup"):
+                            officer = st.text_input("Officer name", key="followup_officer", value=st.session_state.get("review_officer", ""))
+                            note = st.text_area("Notes", key="followup_note")
+                            submitted = st.form_submit_button("Save outcome")
+                        if submitted:
+                            try:
+                                added = record_followup_outcome(followup_database, worklist, combined_results,
+                                    today, settings, plan_id, officer, outcome, note)
+                                st.success("Outcome saved." if added else "This outcome is already recorded; no duplicate created.")
+                                if outcome == "Driver says renewed":
+                                    if demo_choice != selected_scenario(claim_driver, scenario_settings(scenario_database)):
+                                        set_demo_scenario(scenario_database, claim_driver, demo_choice)
+                                    # Recheck straight away.
+                                    claims = pending_rechecks(followup_database)
+                                    claim_ids = [] if claims.empty else list(claims.loc[claims["plan_id"] == plan_id, "event_id"])
+                                    if claim_ids:
+                                        checked = recheck_claim(data_root, records, int(claim_ids[-1]), today, runtime.config)
+                                        st.info(f"Automatic recheck of OneMotoring and TPP: {outcome_label(checked['outcome'])}. {checked['reason']} "
+                                                "Unconfirmed claims stay visible in Outstanding cases (filter: Driver reported renewal).")
+                                        st.session_state.pop("onemotoring_batch", None)
+                            except (ValueError, OSError, sqlite3.Error) as error:
+                                st.error(str(error))
+
+                # 2. The automatic first SMS (D-60).
+                st.subheader("Automatic first SMS (60 days before expiry)")
+                st.caption("Sent automatically to drivers who have not renewed. A missed date is caught up on the next run, "
+                           "until the driver reaches the 14-day call stage.")
                 if worklist.empty:
                     st.info("No drivers in this worklist.")
                 else:
-                    previews = reminder_preview(worklist, combined_results, today, settings)
-                    candidates = previews.loc[previews["Preview result"] == "Reminder candidate"]
-                    st.write(f"**{len(candidates)} reminder candidates** from {len(previews)} selected drivers.")
-                    reminder_filter = st.selectbox(
-                        "Filter reminder list",
-                        ["All drivers", "Reminder candidate", "Officer review", "Excluded / officer review"],
-                        key="reminder_filter",
-                    )
-                    visible_previews = (previews if reminder_filter == "All drivers" else
-                                        previews.loc[previews["Preview result"] == reminder_filter])
-                    st.caption(f"Showing {len(visible_previews)} of {len(previews)} drivers.")
-                    st.dataframe(visible_previews.drop(columns=["driver_id", "Message preview"]),
-                                 hide_index=True, width="stretch")
-                    if candidates.empty:
-                        st.info("No reminder candidates pass the current checks. Try a longer expiry window to inspect more demo scenarios.")
-                    else:
-                        drafts = candidates.set_index("driver_id").to_dict("index")
-                        preview_id = st.selectbox("Inspect a draft reminder", list(drafts), key="reminder_driver",
-                                                 format_func=lambda key: f"{drafts[key]['Driver']} ({drafts[key]['Entity']})")
-                        st.write("**SMS message preview**")
-                        st.text(drafts[preview_id]["Message preview"])
-                        st.caption("A reminder candidate is not an instruction to send today. Check the planned date above.")
+                    previews = in_view(reminder_preview(worklist, combined_results, today, settings))
+                    automatic = st.session_state.get("automatic_run")
+                    sent_now = automatic["first_sms"]["new"] if automatic else 0
+                    sent_total = len(simulated_message_history(sms_database, records))
+                    st.write(f"**Today: {sent_now} sent on this run · {sent_total} sent in total**")
+                    unreachable = previews.loc[previews["Preview result"] == "Officer review"]
+                    if not unreachable.empty:
+                        st.warning(f"{len(unreachable)} drivers who have not renewed cannot get the SMS. Check their FMS details.")
+                        st.dataframe(unreachable[["Driver", "Entity", "FMS expiry", "Reason"]].rename(
+                            columns={"FMS expiry": "Licence expiry", "Reason": "Why"}), hide_index=True, width="stretch",
+                            column_config={"Licence expiry": date_format})
 
-                sms_database = data_root / "moobicast" / "messages.sqlite3"
-                if not worklist.empty and not candidates.empty:
-                    st.caption("For the presentation, you can simulate sending the selected draft regardless of its planned date. "
-                               "This is recorded as a demo send, not an on-schedule reminder. Eligibility checks still apply.")
-                    if st.button("Send selected draft for demo", key="send_demo_sms"):
-                        try:
-                            sent = send_simulated_reminders(worklist, combined_results, today, settings,
-                                                            sms_database, demo_driver_id=preview_id)
-                            if sent["new"]:
-                                st.success("Selected draft recorded as a simulated demo send. No real SMS was sent.")
-                            else:
-                                st.info("This reminder was already recorded; no duplicate was created.")
-                        except (OSError, ValueError, sqlite3.Error) as error:
-                            st.error(f"Could not save the demo message: {error}")
-                due_count = 0 if worklist.empty else int(((previews["Preview result"] == "Reminder candidate") &
-                                                         (previews["First SMS planned date"] == today)).sum())
-                st.caption(f"{due_count} eligible first reminders scheduled today. Sending uses all due candidates in the selected worklist, not the display filter.")
-                if st.button("Send simulated reminders due today", disabled=due_count == 0, key="send_simulated_sms"):
-                    try:
-                        sent = send_simulated_reminders(worklist, combined_results, today, settings, sms_database)
-                        st.success(f"{sent['new']} new simulated messages saved; {sent['already_recorded']} already recorded and skipped.")
-                    except (OSError, ValueError, sqlite3.Error) as error:
-                        st.error(f"Could not save simulated reminders: {error}")
-                st.subheader("Simulated message history")
+                # 3. Records, collapsed.
                 history = simulated_message_history(sms_database, records)
-                if history.empty:
-                    st.info("No simulated messages recorded for the selected entities.")
-                else:
-                    st.dataframe(history, hide_index=True, width="stretch")
-
-                st.subheader("Follow-up action plan")
-                st.caption("Routine follow-ups for active pending-renewal drivers in the selected worklist. "
-                           "Other cases retain their evaluation-specific officer-review or exit route. "
-                           "These are plans only: no calls, contact attempts or recovery actions are performed.")
-                if worklist.empty:
-                    st.info("No drivers to plan follow-ups for.")
-                else:
-                    followup_database = data_root / "analytics" / "followups.sqlite3"
-                    followup_history = read_followup_history(followup_database)
-                    followups = with_recorded_outcomes(followup_plan(worklist, combined_results, today, settings), followup_history)
-                    if followups.empty:
-                        st.info("No routine follow-ups for this worklist. Check the combined evaluation for other review routes.")
+                with st.expander(f"Messages sent ({len(history)})"):
+                    if history.empty:
+                        st.caption("No messages recorded for the selected entities.")
                     else:
-                        followup_filter = st.selectbox("Filter follow-up timing", ["All planned actions", "Due today", "Upcoming",
-                                                       "Date passed — completion unknown", "Date passed — outcome recorded"], key="followup_filter")
-                        visible_followups = followups if followup_filter == "All planned actions" else followups.loc[followups["Timing"] == followup_filter]
-                        st.dataframe(visible_followups.drop(columns=["Plan ID", "driver_id"]), hide_index=True, width="stretch")
-                        st.caption("A past date alone does not establish whether an action was performed. "
-                                   "Relief/NOK contact relationships and vehicle-return calculations are not implemented yet.")
-
-                        recordable = followups.loc[followups["Due date"] <= today]
-                        if not recordable.empty:
-                            st.write("**Record a simulated follow-up outcome**")
-                            plan_by_id = recordable.set_index("Plan ID").to_dict("index")
-                            plan_id = st.selectbox("Follow-up action", list(plan_by_id), key="outcome_plan",
-                                format_func=lambda key: f"{plan_by_id[key]['Driver']} — {plan_by_id[key]['Action']} ({plan_by_id[key]['Due date']})")
-                            # Outside the form so choices change immediately with the selected action.
-                            outcome = st.selectbox("Outcome", OUTCOMES[plan_by_id[plan_id]["Action"]], key=f"followup_outcome_{plan_id}")
-                            with st.form("record_followup"):
-                                officer = st.text_input("Officer name", key="followup_officer")
-                                note = st.text_area("Simulated follow-up notes", key="followup_note")
-                                submitted = st.form_submit_button("Save simulated outcome")
-                            if submitted:
-                                try:
-                                    added = record_followup_outcome(followup_database, worklist, combined_results,
-                                        today, settings, plan_id, officer, outcome, note)
-                                    st.success("Simulated outcome saved." if added else "This outcome is already recorded; no duplicate created.")
-                                    if outcome == "Driver says renewed":
-                                        st.info("Portal recheck required. Use the recheck section below. The claim alone does not change the simulator or FMS.")
-                                except (ValueError, OSError, sqlite3.Error) as error:
-                                    st.error(str(error))
-                    st.write("**Recorded follow-up history**")
-                    recorded = read_followup_history(followup_database)
+                        messages = history.assign(**{
+                            "Step": history["Step"].map({"SMS_BULK_1": "First reminder"}).fillna(history["Step"]),
+                            "Outcome": history["Outcome"].map({"SIMULATED_SENT": "Sent (simulated)",
+                                                               "SIMULATED_DEMO_SENT": "Demo send (simulated)"}).fillna(history["Outcome"]),
+                            "Simulated send time": pd.to_datetime(history["Simulated send time"].str[:19]).dt.strftime("%d %b %Y %H:%M"),
+                        }).rename(columns={"Step": "Message", "Outcome": "Status", "Simulated send time": "Sent at", "Message": "Text"})
+                        show_text = st.toggle("Show message text", key="messages_text")
+                        st.dataframe(messages[["Driver", "Entity", "Licence expiry", "Message", "Recipient", "Sent at", "Status"]
+                                              + (["Text"] if show_text else [])], hide_index=True, width="stretch",
+                                     column_config={"Licence expiry": date_format})
+                recorded = read_followup_history(followup_database)
+                if not recorded.empty:
+                    recorded = recorded.loc[recorded["entity"].isin(entities)]
+                with st.expander(f"Follow-up history ({len(recorded)})"):
                     if recorded.empty:
-                        st.info("No follow-up outcomes recorded yet.")
+                        st.caption("No call or contact outcomes recorded yet.")
                     else:
-                        recorded = recorded.loc[recorded["entity"].isin(entities)]
-                        st.dataframe(recorded[["driver", "entity", "action", "due_date", "officer", "outcome", "note", "status", "recorded_at"]],
-                                     hide_index=True, width="stretch")
-                    st.caption("All entries describe simulated activity. Renewal claims need the portal recheck below. "
-                               "No case is closed and no FMS record is updated by this form.")
-
-                st.subheader("Recheck a reported renewal")
-                claim_database = data_root / "analytics" / "followups.sqlite3"
-                outstanding = pending_rechecks(claim_database)
-                if not outstanding.empty:
-                    outstanding = outstanding.loc[outstanding["driver_id"].isin(records["driver_id"])]
-                if outstanding.empty:
-                    st.info("No outstanding renewal claims for the selected entities.")
-                else:
-                    claims_by_id = outstanding.set_index("event_id").to_dict("index")
-                    claim_id = st.selectbox("Renewal claim to recheck", list(claims_by_id), key="recheck_claim",
-                        format_func=lambda key: f"{claims_by_id[key]['driver']} — {claims_by_id[key]['recorded_on']} ({claims_by_id[key]['action']})")
-                    claim = claims_by_id[claim_id]
-                    driver_row = records.loc[records["driver_id"] == claim["driver_id"]].iloc[0].to_dict()
-                    with st.expander("Demo control: change the fictional portal response"):
-                        current_scenario = selected_scenario(driver_row, scenario_settings(scenario_database))
-                        choice = st.selectbox("OneMotoring demo scenario", list(SCENARIOS), index=list(SCENARIOS).index(current_scenario),
-                                              format_func=lambda key: SCENARIOS[key], key=f"recheck_scenario_{claim_id}")
-                        st.caption("Changing this setting is an explicit simulator action, not evidence supplied by the driver. Use the recheck below to retrieve the new response. TPP and age checks are unaffected.")
-                        if st.button("Apply demo portal scenario", key="apply_demo_scenario"):
-                            set_demo_scenario(scenario_database, driver_row, choice)
-                            st.session_state.pop("onemotoring_batch", None)
-                            st.rerun()
-                    if st.button("Recheck OneMotoring and TPP", key="run_portal_recheck"):
-                        try:
-                            checked = recheck_claim(data_root, records, int(claim_id), today,
-                                runtime.config)
-                            st.success(f"Recheck saved: {checked['outcome']}")
-                            st.write(checked["reason"])
-                            st.session_state.pop("onemotoring_batch", None)
-                        except (ValueError, OSError, sqlite3.Error) as error:
-                            st.error(str(error))
-                checked_claims = read_rechecks(claim_database)
-                if not checked_claims.empty:
-                    checked_claims = checked_claims.loc[checked_claims["driver_id"].isin(records["driver_id"])]
-                    st.write("**Saved recheck results**")
-                    st.dataframe(checked_claims.drop(columns=["driver_id"]), hide_index=True, width="stretch")
-                st.caption("Original claims remain in the follow-up history. Unchanged or unclear results stay available for another recheck. Ready or escalated results leave this queue on refresh. "
-                           "An unchanged expiry remains pending; unclear results need review. No approval or FMS update occurs.")
+                        st.dataframe(pd.DataFrame({"Driver": recorded["driver"], "Entity": recorded["entity"], "Action": recorded["action"],
+                            "Due date": pd.to_datetime(recorded["due_date"]).dt.strftime("%d %b %Y"), "Outcome": recorded["outcome"],
+                            "Notes": recorded["note"], "Officer": recorded["officer"],
+                            "Recorded at": pd.to_datetime(recorded["recorded_at"].str[:19]).dt.strftime("%d %b %Y %H:%M")}).iloc[::-1],
+                            hide_index=True, width="stretch")
 
         if not storage_connection or review_tab.open:
             with review_tab:
                 if "officer_decision_feedback" in st.session_state:
                     st.success(st.session_state.pop("officer_decision_feedback"))
                 decisions = decision_history(data_root)
-                if worklist.empty:
-                    st.info("No drivers in the selected worklist to review.")
+                if view.empty:
+                    st.info("No drivers expire in this period. Try a longer \"Expiring within\" period in the sidebar.")
                 else:
                     def on_officer_decision(case, decision, officer, note, evidence_confirmed, medical_confirmed):
                         try:
@@ -545,14 +559,15 @@ with trace_page() as interaction:
                                 case["new_expiry"].isoformat(),today,settings,decision=decision,officer=officer,note=note,
                                 evidence_confirmed=evidence_confirmed,medical_confirmed=medical_confirmed)
                             st.session_state["officer_decision_feedback"] = (
-                                "Simulated FMS updated and renewal case closed." if result["status"] == "UPDATED"
-                                else "Proposal rejected and reason saved. FMS is unchanged; the renewal case stays open.")
+                                f"Approved: {case['Driver']}'s licence expiry in FMS is now {case['new_expiry']:%d %b %Y}. The case is closed."
+                                if result["status"] == "UPDATED"
+                                else f"Rejected: FMS is unchanged and {case['Driver']}'s case stays open. Your note is saved.")
                             st.session_state.pop("onemotoring_batch",None)
                             st.session_state.pop("tpp_batch",None)
                             st.rerun()
                         except (ValueError,PermissionError,RuntimeError,OSError,sqlite3.Error) as error:
-                            st.error(f"Decision could not complete: {error}. If an update was interrupted, retry the same reviewed request.")
-                    review_cases = officer_review_cases(worklist, results, tpp_results, today, settings)
+                            st.error(f"The decision could not be saved: {error}. Try again; an approval that was already saved will not be repeated.")
+                    review_cases = officer_review_cases(view, in_view(results), in_view(tpp_results), today, settings)
                     if not decisions.empty:
                         rejected_keys = {(row["driver_id"], row["old_expiry"], row["new_expiry"]) for row in decisions.to_dict("records") if row["status"] == "REJECTED"}
                         for case in review_cases:
@@ -561,70 +576,136 @@ with trace_page() as interaction:
                                 case["Combined result"] = "OFFICER_REJECTED"
                                 case["Reason"] = "Officer rejected this proposed expiry change. See saved decision history."
                     render_officer_review(review_cases,on_decision=on_officer_decision)
-                st.write("**Saved officer decisions**")
-                if decisions.empty:
-                    st.caption("No decisions recorded yet.")
-                else:
+                if not decisions.empty:
                     decisions=decisions.loc[decisions["driver_id"].isin(records["driver_id"])]
-                    st.dataframe(decisions.drop(columns=["operation_id","driver_id"]),hide_index=True,width="stretch")
                     pending_decisions = decisions.loc[decisions["status"] == "PENDING"]
                     if not pending_decisions.empty:
-                        st.warning("An approved operation is incomplete. Resume it to finish the update/audit and closure; do not create another approval.")
+                        st.warning("An approval was interrupted before FMS was updated. Finish it here; do not approve the driver again.")
+                        names = records.set_index("driver_id")["Name"].to_dict()
                         resume_by_id = pending_decisions.set_index("operation_id").to_dict("index")
-                        resume_id = st.selectbox("Pending operation",list(resume_by_id),key="resume_officer_operation")
-                        if st.button("Resume saved approved operation",key="resume_officer_update"):
+                        resume_id = st.selectbox("Unfinished approval",list(resume_by_id),key="resume_officer_operation",
+                            format_func=lambda key: f"{names.get(resume_by_id[key]['driver_id'], resume_by_id[key]['driver_id'])} · "
+                                                    f"approved by {resume_by_id[key]['officer']}")
+                        if st.button("Finish this approval",key="resume_officer_update"):
                             saved = resume_by_id[resume_id]
                             try:
                                 result = submit_decision(data_root,saved["driver_id"],saved["old_expiry"],saved["new_expiry"],today,
                                     runtime.config,
                                     decision="APPROVE",officer=saved["officer"],note=saved["note"],evidence_confirmed=True,medical_confirmed=True)
-                                st.session_state["officer_decision_feedback"] = "Saved approved operation completed. Simulated FMS and case closure are up to date."
+                                st.session_state["officer_decision_feedback"] = "Approval finished: FMS is updated and the case is closed."
                                 st.session_state.pop("onemotoring_batch",None)
                                 st.rerun()
                             except (ValueError,PermissionError,RuntimeError,OSError,sqlite3.Error) as error:
                                 st.error(f"Could not resume operation: {error}")
+                from dr13.officer_review_ui import render_decision_history
+                render_decision_history(decisions, records.set_index("driver_id")["Name"].to_dict())
 
     if not storage_connection or outstanding_tab.open:
         with outstanding_tab:
             st.subheader("Outstanding renewal cases")
-            st.caption("All saved OPEN cases for the selected entities, including cases outside the expiry window. "
-                       "The expiry-window control only labels their position here; it does not hide them. "
-                       "Only drivers previously observed by this PoC appear; this is not a complete historical FMS backlog.")
-            outstanding = outstanding_worklist(data_root, records, today, window, entities)
+            st.caption("Every open case for the selected entities, including drivers outside the \"Expiring within\" period. "
+                       "A case closes when a renewal is approved or a vehicle return is recorded.")
+            outstanding = outstanding_worklist(data_root, records, today, window, entities, runtime.config)
             if outstanding.empty:
                 st.info("No saved open cases for these entities.")
             else:
-                st.write(f"**{len(outstanding)} open renewal cases**, including "
-                         f"{int((outstanding['Window position'] == 'Past expiry').sum())} past expiry.")
-                outstanding_filter = st.selectbox("Filter outstanding cases", ["All open cases", "Outside selected expiry window", "Recheck needed"], key="outstanding_filter")
+                return_is_due = outstanding["Return due"].map(lambda due: due is not None and not pd.isna(due) and due <= today)
+                st.write(f"**{len(outstanding)} open renewal cases**: {int(return_is_due.sum())} with a vehicle return due, "
+                         f"{int((outstanding['Window position'] == 'Past expiry').sum())} past expiry, "
+                         f"{int((outstanding['Renewal reported'] == 'Yes').sum())} reported renewed by the driver.")
+                outstanding_filter = st.selectbox("Filter outstanding cases", ["All open cases", "Return due", "Overdue (past expiry)",
+                                                  "Within selected window", "Beyond selected window", "Driver reported renewal"],
+                                                  key="outstanding_filter")
                 visible = outstanding
-                if outstanding_filter == "Outside selected expiry window":
-                    visible = visible.loc[visible["Window position"] != "Within selected window"]
-                elif outstanding_filter == "Recheck needed":
-                    visible = visible.loc[visible["Freshness"] != "Checked today"]
-                st.dataframe(visible.drop(columns=["driver_id"]), hide_index=True, width="stretch")
-                st.caption("Scheduled and demo SMS counts are separate. Follow-up entries include recorded attempts, not confirmed successful contacts. "
-                           "A saved renewal result does not close a case; closure remains a later explicit step.")
+                if outstanding_filter == "Return due":
+                    visible = visible.loc[return_is_due]
+                elif outstanding_filter == "Overdue (past expiry)":
+                    visible = visible.loc[visible["Window position"] == "Past expiry"]
+                elif outstanding_filter == "Driver reported renewal":
+                    visible = visible.loc[visible["Renewal reported"] == "Yes"]
+                elif outstanding_filter != "All open cases":
+                    visible = visible.loc[visible["Window position"] == outstanding_filter]
+                from dr13.labels import outcome as outcome_label
+                shown = visible.assign(**{"Latest result": visible["Latest result"].map(outcome_label)}).rename(columns={
+                    "Cycle expiry": "Licence expiry", "Latest result": "Result", "Days to cycle expiry": "Days left",
+                    "Return route": "Return reason", "Renewal reported": "Driver says renewed"})
+                officer_columns = ["Driver", "Entity", "Licence expiry", "Days left", "Result", "Next action", "Return due",
+                                   "Return reason", "Driver says renewed", "Latest follow-up", "Last checked", "Review note"]
+                all_columns = st.toggle("Show all columns", key="outstanding_all_columns",
+                                        help="Adds case ID, check freshness, SMS counts and follow-up counts")
+                st.dataframe(shown, hide_index=True, width="stretch",
+                             column_order=None if all_columns else officer_columns,
+                             column_config={"Licence expiry": st.column_config.DateColumn(format="DD MMM YYYY"),
+                                            "Return due": st.column_config.DateColumn(format="DD MMM YYYY"),
+                                            "Next action": st.column_config.TextColumn(width="large"),
+                                            "driver_id": None})
 
-    if not storage_connection or history_tab.open:
-        with history_tab:
-            st.subheader("Saved simulated case history")
-            st.caption("History starts when this feature runs. It is not a reconstruction of earlier sessions. "
-                       "A detected renewal date is when we first observed a later expiry, not the actual renewal date.")
-            saved_cases, saved_events = read_history(data_root / "analytics" / "case_history.sqlite3")
-            if saved_cases.empty:
-                st.info("No case observations saved yet.")
-            else:
-                saved_cases = saved_cases.loc[saved_cases["entity"].isin(entities)]
-                saved_events = saved_events.loc[saved_events["case_id"].isin(saved_cases["case_id"])]
-                st.write(f"**{len(saved_cases)} saved renewal cases; {len(saved_events)} observations.**")
-                st.dataframe(saved_cases, hide_index=True, width="stretch")
-                st.write("**Observation history**")
-                st.dataframe(saved_events.drop(columns=["payload"]), hide_index=True, width="stretch")
-                st.caption("Each observation also saves driver characteristics, parsed portal fields, response HTML and evaluation reasons. "
-                           "Messages remain in the separate Moobicast history, linked by driver ID and licence expiry. "
-                           "Cases remain open until a later explicit closure step.")
+                # P6, P7, P8: the vehicle comes back (or goes to another hirer / relief driver). Recording it closes the case.
+                if "vehicle_return_feedback" in st.session_state:
+                    st.success(st.session_state.pop("vehicle_return_feedback"))
+                returns_due = outstanding.loc[return_is_due].sort_values("Return due", kind="stable")
+                st.subheader(f"Record a vehicle return ({len(returns_due)} due)")
+                if returns_due.empty:
+                    st.info("No vehicle returns are due.")
+                else:
+                    st.caption("Due immediately for an invalid licence (P6), from 1 day before expiry for a driver who has not renewed (P7), "
+                               "and from the last driving day for an age exit (P8). Recording it closes the case. FMS is not changed.")
+                    by_case = returns_due.set_index("Case ID").to_dict("index")
+                    with st.form("vehicle_return_form", clear_on_submit=True):
+                        return_case = st.selectbox("Driver", list(by_case), key="return_case",
+                            format_func=lambda key: f"{by_case[key]['Driver']} ({by_case[key]['Entity']}) — {by_case[key]['Return route']}, "
+                                                    f"due {by_case[key]['Return due']:%d %b %Y}")
+                        from dr13.vehicle_returns import OUTCOMES as RETURN_OUTCOMES
+                        return_outcome = st.radio("Outcome", list(RETURN_OUTCOMES), format_func=RETURN_OUTCOMES.get,
+                                                  key="return_outcome", horizontal=True)
+                        returned_on = st.date_input("Date", value=today, max_value=today, key="returned_on")
+                        return_officer = st.text_input("Officer name", key="return_officer", value=st.session_state.get("review_officer", ""))
+                        return_note = st.text_input("Note (optional)", key="return_note", placeholder="e.g. returned to Ubi depot")
+                        return_confirmed = st.checkbox("I confirm the vehicle has been returned or handed over", key="return_confirmed")
+                        if st.form_submit_button("Record vehicle return"):
+                            if not return_confirmed:
+                                st.error("Tick the confirmation first.")
+                            else:
+                                try:
+                                    from dr13.vehicle_returns import record_vehicle_return
+                                    record_vehicle_return(data_root, return_case, returned_on, today, officer=return_officer,
+                                                          outcome=return_outcome, note=return_note, config=runtime.config)
+                                    st.session_state["vehicle_return_feedback"] = (
+                                        f"{RETURN_OUTCOMES[return_outcome]} recorded for {by_case[return_case]['Driver']}. The case is closed.")
+                                    st.rerun()
+                                except (ValueError, OSError, sqlite3.Error) as error:
+                                    st.error(str(error))
 
     if not storage_connection or insights_tab.open:
         with insights_tab:
-            render_insights(insights_data(data_root, entities), today, entities)
+            insights = insights_data(data_root, entities, today, runtime.config)
+            render_insights(insights, today, entities)
+            # The saved case history is the data these charts are built from. It is kept for the dashboard, not for daily work.
+            with st.expander("Data behind these charts"):
+                st.caption("Synthetic observations only, not findings about actual CDG drivers. One case per driver and licence expiry, "
+                           "saved each time the app checks a driver; a detected renewal date is when the app first saw a later expiry, "
+                           "not the actual renewal date. Time saved and causal impact have not been measured.")
+                saved_cases, saved_events = read_history(data_root / "analytics" / "case_history.sqlite3")
+                if saved_cases.empty:
+                    st.info("No case observations saved yet.")
+                else:
+                    saved_cases = saved_cases.loc[saved_cases["entity"].isin(entities)]
+                    checks = saved_events.loc[saved_events["case_id"].isin(saved_cases["case_id"])].groupby("case_id").size()
+                    names = records.set_index("driver_id")["Name"] if not records.empty else pd.Series(dtype="object")
+                    def day(values):
+                        return pd.to_datetime(values, errors="coerce").dt.strftime("%d %b %Y").fillna("")
+                    case_table = pd.DataFrame({
+                        "Driver": saved_cases["driver_id"].map(names).fillna(saved_cases["driver_id"]), "Entity": saved_cases["entity"],
+                        "Licence expiry": day(saved_cases["cycle_expiry"]), "Latest result": saved_cases["current_outcome"].map(outcome_label),
+                        "Status": saved_cases["lifecycle"].str.capitalize(), "First checked": day(saved_cases["first_observed_on"]),
+                        "Last checked": day(saved_cases["last_observed_on"]), "Renewal detected on": day(saved_cases["renewal_first_observed_on"]),
+                        "Checks": saved_cases["case_id"].map(checks).fillna(0).astype(int)})
+                    st.write(f"**{len(case_table)} saved renewal cases; {int(case_table['Checks'].sum())} checks.**")
+                    st.dataframe(case_table, hide_index=True, width="stretch")
+                    st.download_button("Download case summary", case_table.to_csv(index=False), "dr13_case_summary.csv", "text/csv",
+                                       key="insights_download")
+                st.write(f"**{len(insights['returns'])} recorded vehicle returns**, newest first.")
+                if insights["returns"].empty:
+                    st.caption("Vehicle returns recorded in Outstanding cases appear here.")
+                else:
+                    st.dataframe(insights["returns"], hide_index=True, width="stretch")

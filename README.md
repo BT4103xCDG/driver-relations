@@ -84,7 +84,13 @@ Always pass `--root .data`, because the scripts' default location is the folder 
 PYTHONPATH="Common:PHC Insurance Update/src" .venv/bin/python -m pytest Common/tests "PHC Insurance Update/tests"
 ```
 
-These cover the shared platform and DR-10. Add the test pack first, because many DR-10 tests depend on it. Even with the pack, 5 tests are expected to fail on a fresh clone: 3 because of how OCR reads `Income.png`, and 2 because of a test image git does not track. The [DR-10 README](PHC%20Insurance%20Update/README.md#known-issues) explains both. DR-13 has no tests in this repository.
+These cover the shared platform and DR-10. Add the test pack first, because many DR-10 tests depend on it. Even with the pack, 5 tests are expected to fail on a fresh clone: 3 because of how OCR reads `Income.png`, and 2 because of a test image git does not track. The [DR-10 README](PHC%20Insurance%20Update/README.md#known-issues) explains both.
+
+DR-13's tests cover its Databricks storage, the past-expiry worklist and vehicle returns, and run on their own:
+
+```bash
+.venv/bin/python -m pytest "Vocational License (Taxi) Update/tests"
+```
 
 ## On Databricks
 
@@ -97,8 +103,8 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | **DR-10 documents** | Files in `.data/` | Unity Catalog volume `<catalog>.dr10.files` |
 | **LLM** (DR-10 only) | Databricks endpoint, using your CLI login | The same endpoint, using the workspace identity |
 | **Apps** | `streamlit run` on your laptop | Databricks Apps |
-| **DR-13 state** | Files in `work/simulated_fms/` | The app's local disk, backed up to a Unity Catalog volume |
-| **Simulated FMS** | Local files | The compute's local disk, rebuilt from `mock_data/` for DR-10 and restored from the backup for DR-13 |
+| **DR-13 state** | Files in `work/simulated_fms/` | The app's local disk, mirrored to Delta tables in `<catalog>.dr13` through a SQL warehouse |
+| **Simulated FMS** | Local files | The compute's local disk, rebuilt from `mock_data/` for DR-10 and from the Delta tables for DR-13 |
 
 ### Current status
 
@@ -107,7 +113,7 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | DR-10 notebooks | Each step was tried on serverless on 2026-10-26, deployed from the original workspace. A clean end-to-end run is still to do |
 | DR-10 scheduled job | Not yet run as a schedule. It should stay paused until a real FMS and mailbox replace the simulation |
 | DR-10 review app | Has an `app.yaml`, but has not been run on Databricks Apps |
-| DR-13 app | Has the storage code, but no deployment definition in this repository and no test from here |
+| DR-13 app | Has an `app.yaml` at the repository root, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
 
 The DR-10 details are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md).
 
@@ -130,14 +136,7 @@ The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.p
 
 **DR-13 app**
 
-1. Create a Unity Catalog volume for the backups, and give the app's identity read and write access to it.
-2. Add an `app.yaml` and a `requirements.txt` at the repository root. The app needs the root as its source folder because it also imports from `Common/`. The `app.yaml` would look like this:
-
-   ```yaml
-   command: ["streamlit", "run", "Vocational License (Taxi) Update/app.py", "--server.port", "8000"]
-   env:
-     - name: DR13_STATE_VOLUME
-       value: /Volumes/<catalog>/<schema>/<volume>
-   ```
-
-3. Deploy the repository root as a Databricks App. It seeds itself on first start.
+1. Create the schema, `<catalog>.dr13` by default. Set `databricks.catalog` and `databricks.schema` in `Vocational License (Taxi) Update/config.yml` if yours differ.
+2. Deploy the repository root as a Databricks App, using the root `app.yaml` and `requirements.txt`, with a SQL warehouse attached as the `sql-warehouse` resource. The root is the source folder because the app also imports from `Common/`.
+3. Give the app's identity `CAN USE` on the warehouse, and `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE`, `SELECT` and `MODIFY` on the schema.
+4. Start the app. It seeds itself on first start, and rebuilds from the Delta tables after that.

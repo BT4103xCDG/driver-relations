@@ -29,13 +29,32 @@ def prepare_fms_worklist(project_root: Path, run_date: date, days_ahead: int = 7
                               .isin(selected_entities)].copy().reset_index(drop=True)
         expiry = records["VL_Expiry_Date"].map(parse_any)
         end_date = run_date + timedelta(days=days_ahead)
-        worklist = records.loc[expiry.map(lambda value: value is not None and run_date <= value <= end_date)].copy()
+        in_window = expiry.map(lambda value: value is not None and run_date <= value <= end_date)
+        # Drivers whose licence has already expired stay on the worklist while their renewal case is still open,
+        # so the portals keep being checked for a late renewal instead of the case going quiet.
+        overdue = _overdue_open(records, expiry, run_date, data_root)
+        worklist = records.loc[in_window | overdue].copy()
     except KeyError as error:
         raise RuntimeError("Run Setup Simulated FMS.py first to create the local FMS tables.") from error
     worklist["DAYS_TO_EXPIRY"] = worklist["VL_Expiry_Date"].map(lambda value: days_to_expiry(value, run_date))
     worklist = worklist.sort_values(["DAYS_TO_EXPIRY", "Entity", "Name"], kind="stable")
     missing = records.loc[records["VL_Expiry_Date"].map(parse_any).isna()].copy()
     return records, worklist, missing
+
+
+def _overdue_open(records: pd.DataFrame, expiry: pd.Series, run_date: date, data_root: Path | None) -> pd.Series:
+    """Past-expiry drivers with an OPEN case for that same FMS expiry, i.e. drivers the workflow was already chasing.
+    FMS drivers who expired long ago and were never part of this workflow are not pulled in."""
+    none = pd.Series(False, index=records.index)
+    if data_root is None:
+        return none
+    from .case_history import read_history
+    cases, _ = read_history(Path(data_root) / "analytics" / "case_history.sqlite3")
+    if cases.empty:
+        return none
+    open_cycles = set(zip(cases.loc[cases["lifecycle"] == "OPEN", "driver_id"], cases.loc[cases["lifecycle"] == "OPEN", "cycle_expiry"]))
+    return pd.Series([value is not None and value < run_date and (driver_id, value.isoformat()) in open_cycles
+                      for driver_id, value in zip(records["driver_id"], expiry)], index=records.index)
 
 
 def retrieve_worklist(project_root: Path, run_date: date, days_ahead: int = 7,
@@ -214,7 +233,7 @@ def reminder_preview(worklist: pd.DataFrame, combined: pd.DataFrame, run_date: d
 
 def send_simulated_reminders(worklist: pd.DataFrame, combined: pd.DataFrame, run_date: date,
                              config: Config, database: Path, *, demo_driver_id: str | None = None) -> dict:
-    """Rebuild eligibility; send only first-SMS plans due on this exact date.
+    """Rebuild eligibility; send the first-SMS plans that are due (today or catch-up, before the call stage).
 
     Duplicate key binds driver + licence expiry + reminder step, so schedule or
     template edits cannot silently send another first reminder for the same cycle.
@@ -224,8 +243,8 @@ def send_simulated_reminders(worklist: pd.DataFrame, combined: pd.DataFrame, run
     plans = reminder_preview(worklist, combined, run_date, config)
     if plans.empty:
         return {"due": 0, "new": 0, "already_recorded": 0}
-    due = plans.loc[(plans["Preview result"] == "Reminder candidate") &
-                    (plans["First SMS planned date"] == run_date)]
+    from .reminders import DUE_TIMINGS
+    due = plans.loc[(plans["Preview result"] == "Reminder candidate") & plans["Schedule timing"].isin(DUE_TIMINGS)]
     if demo_driver_id is not None:
         due = plans.loc[(plans["Preview result"] == "Reminder candidate") &
                         (plans["driver_id"] == demo_driver_id)]
@@ -240,6 +259,18 @@ def send_simulated_reminders(worklist: pd.DataFrame, combined: pd.DataFrame, run
     ids = gateway.bulk_send(items)
     new = len(set(ids) - before)
     return {"due": len(due), "new": new, "already_recorded": len(due) - new}
+
+
+def run_automatic_steps(worklist: pd.DataFrame, combined: pd.DataFrame, run_date: date,
+                        config: Config, data_root: Path) -> dict:
+    """The steps that run without an officer, on every app run (a scheduled weekly job could call this too).
+
+    Today: send every due first SMS (D-60, with catch-up). Safe to repeat: a driver gets the first SMS once per
+    licence cycle. Officer steps (calls, relief / NOK contact, approvals, vehicle returns) are not run here."""
+    if worklist.empty:
+        return {"first_sms": {"due": 0, "new": 0, "already_recorded": 0}}
+    return {"first_sms": send_simulated_reminders(worklist, combined, run_date, config,
+                                                  data_root / "moobicast" / "messages.sqlite3")}
 
 
 def simulated_message_history(database: Path, records: pd.DataFrame) -> pd.DataFrame:
@@ -287,14 +318,14 @@ def record_followup_outcome(database: Path, worklist: pd.DataFrame, combined: pd
 
 
 def outstanding_worklist(data_root: Path, records: pd.DataFrame, run_date: date,
-                          days_ahead: int = 7, entities=ENTITIES) -> pd.DataFrame:
+                          days_ahead: int = 7, entities=ENTITIES, config: Config | None = None) -> pd.DataFrame:
     from .outstanding import outstanding_cases
-    return outstanding_cases(data_root, records, run_date, days_ahead, entities)
+    return outstanding_cases(data_root, records, run_date, days_ahead, entities, config)
 
 
-def insights_data(data_root: Path, entities=ENTITIES) -> dict:
+def insights_data(data_root: Path, entities=ENTITIES, run_date: date | None = None, config: Config | None = None) -> dict:
     from .insights import dashboard_data
-    return dashboard_data(data_root, entities)
+    return dashboard_data(data_root, entities, run_date, config)
 
 
 def officer_review_cases(worklist: pd.DataFrame, responses: list[dict], tpp_responses: list[dict],

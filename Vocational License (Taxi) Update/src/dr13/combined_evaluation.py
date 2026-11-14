@@ -48,10 +48,15 @@ def evaluate_combined(vl: Evaluation, tpp: ParsedTppResponse | None, run_date: d
         dl_reason = "TPP status, validity and configured class checks pass."
     if dl_result != "DL_VALID":
         flags.append(dl_result)
-    if vl.outcome == "AGE_LIMIT_EXIT":
+    if vl.outcome == "EXPIRED_NOT_RENEWED":
+        # An expired licence means the vehicle comes back, whatever the driving licence check says.
         outcome, reason, action = vl.outcome, vl.reason + " " + dl_reason, vl.next_action
     elif dl_result == "DL_INVALID":
+        # An invalid driving licence means the vehicle comes back immediately, so it outranks an age exit,
+        # whose return is only due on the last driving day.
         outcome, reason, action = "DL_INVALID", dl_reason + " " + vl.reason, "Urgent officer review; block FMS renewal approval."
+    elif vl.outcome == "AGE_LIMIT_EXIT":
+        outcome, reason, action = vl.outcome, vl.reason + " " + dl_reason, vl.next_action
     elif vl.outcome in {"NOT_ELIGIBLE_RENEWAL", "VL_INVALID", "MANUAL_REVIEW"}:
         outcome, reason, action = vl.outcome, vl.reason + " " + dl_reason, vl.next_action
     elif dl_result != "DL_VALID":
