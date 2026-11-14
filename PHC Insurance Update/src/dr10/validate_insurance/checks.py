@@ -95,8 +95,12 @@ def r1_readable(f: Facts) -> RuleResult:
 def r2_vehicle(f: Facts) -> RuleResult:
     plate = f.ex.value("vehicle_no")
     if plate is None:
+        if "PLATE_UNCLEAR" in f.ex.flags:                     # printed but garbled by OCR: a person reads it from the image
+            return _fail("R2", R2, "soft", "UNVERIFIED_EXTRACTION", f"vehicle number unclear ({f.ex.note}); case is {f.cc.veh_regn}")
         return _fail("R2", R2, "hard", "MISSING_VEHICLE", "no vehicle number found on the document")
     if plate != f.cc.veh_regn:
+        if not f.ex.grounded.get("vehicle_no"):              # the model's reading of garbled OCR, not printed in the text: a person checks, the driver is not rejected
+            return _fail("R2", R2, "soft", "UNVERIFIED_EXTRACTION", f"read as {plate}, which is not found literally in the document text; case is {f.cc.veh_regn}")
         return _fail("R2", R2, "hard", "VEHICLE_MISMATCH", f"document shows {plate}, case is {f.cc.veh_regn}")
     return _pass("R2", R2, plate)
 

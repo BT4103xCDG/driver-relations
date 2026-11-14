@@ -14,6 +14,7 @@ from cdg_common.buckets import DISPLAY_NAME as BUCKET_COLUMN
 from .. import states
 from ..actions import main as officer
 from ..context import Context
+from ..ingestion import reminders
 from ..ocr_extraction.fields import extraction_from_json
 from ..ingestion.mail_ingest import BRONZE_DOCS
 from ..validate_insurance.main import CHECKS, ROUTES
@@ -24,6 +25,7 @@ PRIORITY = {states.ESCALATED: 0, states.NEEDS_REVIEW: 1, states.AUTO_VERIFIED: 2
 SHOWN_FIELDS = {"vehicle_no": "Vehicle", "policy_holder": "Policy holder", "end": "Expiry", "start": "Effective", "insurer": "Insurer", "policy_no": "Policy no."}
 EDITABLE_KEYS = {"end": "end", "start": "start", "insurer": "insurer", "policy_no": "policy_no", "policy_holder": "policy_holder"}
 CHECK_COLUMNS = ["rule_id", "name", "status", "severity", "reason", "detail"]
+FMS_ASSIGNMENT = {"DUE": "due for removal", "DEASSOCIATED": "de-associated", "PENDING_LOGOUT": "logged in: call driver", "HELD": "kept: cover note"}        # the queue's FMS column (Day 0)
 
 
 @dataclass
@@ -84,11 +86,12 @@ class ReviewService:
         cases = self.ctx.casebook().to_frame()
         cases = cases[cases["status"].isin(statuses or QUEUE_STATES)]
         if cases.empty:
-            return pd.DataFrame(columns=["case_id", "VEH_REGN", "DRV_NM", "status", BUCKET_COLUMN, "days_to_expiry", "reasons", "insurer", "proposed_end", "updated_at"])
+            return pd.DataFrame(columns=["case_id", "VEH_REGN", "DRV_NM", "status", BUCKET_COLUMN, "days_to_expiry", "FMS", "reasons", "insurer", "proposed_end", "updated_at"])
         attrs = cases["attrs"].map(lambda a: json.loads(a) if isinstance(a, str) and a else {})
         out = pd.DataFrame({
             "case_id": cases["case_id"], "VEH_REGN": cases["subject_key"], "DRV_NM": attrs.map(lambda a: a.get("driver_name")), "status": cases["status"],
-            BUCKET_COLUMN: cases["bucket"], "days_to_expiry": cases["days_to_expiry"], "reasons": attrs.map(lambda a: ",".join(a.get("reasons", []))),
+            BUCKET_COLUMN: cases["bucket"], "days_to_expiry": cases["days_to_expiry"], "FMS": attrs.map(lambda a: FMS_ASSIGNMENT.get(a.get("fms_assignment"), "")),
+            "reasons": attrs.map(lambda a: ",".join(a.get("reasons", []))),
             "insurer": attrs.map(lambda a: a.get("insurer")), "proposed_end": attrs.map(lambda a: a.get("proposed_end")),
             "updated_at": cases["updated_at"]})
         if bucket:
@@ -164,8 +167,24 @@ class ReviewService:
     def request_resubmission(self, case_id: str, reasons: list[str], note: str = "") -> dict[str, Any]:
         return officer.request_resubmission(self.ctx, case_id, self.officer, reasons, note)
 
+    def bulk_deassociate(self, case_ids: list[str]) -> dict[str, Any]:
+        return officer.deassociate(self.ctx, case_ids, self.officer)
+
     def escalate(self, case_id: str, note: str = "") -> None:
         officer.escalate(self.ctx, case_id, self.officer, note)
+
+    def driver_logged_out(self, case_id: str) -> str | None:
+        """The officer called the driver, who has now logged out of the Driver App: the de-association is tried again.
+        Returns the vehicle's FMS status afterwards."""
+        book = self.ctx.casebook()
+        veh = book.get(case_id)["subject_key"]
+        book.record_event(case_id, "DRIVER_LOGGED_OUT", actor=self.officer, reason="driver logged out of the Driver App after a call")
+        book.flush()
+        logout = getattr(self.ctx.fms, "simulate_driver_logout", None)           # only the simulated FMS: a real driver logs out on their own phone
+        if logout:
+            logout(veh)
+        self.bulk_deassociate([case_id])
+        return (self.ctx.fms.get_assignment(veh) or {}).get("status")
 
     # ---- unmatched mail ------------------------------------------------------------------------------------------------------------------------------------------
     def unmatched(self) -> pd.DataFrame:
@@ -189,3 +208,37 @@ class ReviewService:
         book.transition(case_id, states.DOC_RECEIVED, actor=self.officer, reason=f"linked {doc_key}", event_type="DOC_RECEIVED", idem_key=f"link:{doc_key}")
         book.flush()
         return route_pending(self.ctx)
+
+    # ---- reminder drafts --------------------------------------------------------------------------------------------------------------------------------
+    def reminder_drafts(self) -> list[dict[str, Any]]:
+        """Pending reminder drafts, enriched with current case eligibility for the app."""
+        book = self.ctx.casebook()
+        cases = {case["case_id"]: case for case in book.all()}
+        drafts = reminders.pending_reminder_drafts(book.events_frame())
+        for draft in drafts:
+            case = cases.get(draft["case_id"])
+            draft["status"] = case["status"] if case else None
+            draft["can_send"] = reminders.can_send_reminder(draft, case, self.ctx.run_date)
+        return drafts
+
+    def send_reminder(self, draft_id: str) -> dict[str, Any]:
+        """Send a reviewed reminder draft as this officer."""
+        return reminders.send_reminder(self.ctx, self.officer, draft_id)
+
+    def update_reminder_draft(self, draft_id: str, edits: dict[str, str]) -> dict[str, Any]:
+        """Save reminder message and identification edits as this officer."""
+        return reminders.update_reminder_draft(self.ctx, self.officer, draft_id, edits)
+
+    def send_all_reminders(self, draft_ids: set[str] | None = None) -> dict[str, Any]:
+        """Send eligible reminder drafts; drafts with unresolved issues are skipped."""
+        return reminders.send_all_reminders(self.ctx, self.officer, draft_ids)
+
+    def automatic_reminders_enabled(self) -> bool:
+        return reminders.automatic_reminders_enabled(self.ctx)
+
+    def set_automatic_reminders(self, enabled: bool) -> dict[str, Any] | None:
+        """Persist automatic sending; enabling it immediately sends eligible pending drafts."""
+        was_enabled = reminders.set_automatic_reminders(self.ctx, enabled, self.officer)
+        if enabled and not was_enabled:
+            return reminders.send_all_reminders(self.ctx, "system")
+        return None
