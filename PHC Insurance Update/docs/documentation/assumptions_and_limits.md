@@ -15,3 +15,11 @@
 - One model endpoint, no fallback: if Databricks is down or over budget, documents wait for an officer and are read again on the next run. The endpoint may be billed.
 - Text typed in an email body is not read; an officer handles those replies.
 - Spark store and cluster run tested only via the local parquet store and DuckDB.
+- OCR results depend on the OCR library version: `rapidocr-onnxruntime` is pinned to 1.2.3, because 1.4.x reads the Income scan's plate differently.
+
+## Not done yet (future work)
+- **Unmatched mail:** the sender gets no reply, unmatched mail older than a few days is not flagged, junk cannot be dismissed, and the case picker has no search by vehicle or driver.
+- **Reminder drafts:** editing the name, vehicle or expiry does not change the message text; an edited "To" address is not written back to FMS; two officers pressing Send at the same moment can both send it; the reminder days are also fixed in code (`REMINDER_OFFSETS`), not only in `config.yml`.
+- **Refused reminders:** an address the mail server keeps refusing is tried, and logged, on every run; it does not move to the call list after repeated failures.
+- **Optional checks R6-R9** are written and tested but off until CDG agrees to them.
+- **Databricks:** the review app has not run on Databricks Apps, and a clean end-to-end daily run with the live LLM on Databricks is still to do.

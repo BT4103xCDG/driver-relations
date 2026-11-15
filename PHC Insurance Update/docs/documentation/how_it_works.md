@@ -25,16 +25,19 @@ There are three commands you run one after the other (the demo), and one pipelin
  setup (once)        mock_data/fms/*.csv ──► mock FMS database ──► 77 cases + reminder drafts + call list (the app is already populated)
                      9 test documents ──► DR mailbox as unread driver emails (pending)
 
- daily               ┌─ 1 QUERY THE FMS API   ctx.fms.get_expiring_insurance(run_date, 60 days)
+ daily               ┌─ 0 FINISH any officer approval that stopped part-way (actions.reconcile)
+                     ├─ 1 QUERY THE FMS API   ctx.fms.get_expiring_insurance(run_date, 60 days)
                      │     JSON list [{DRV_NM, DRV_IC_N (masked), VEH_REGN, MOBILE1_N, EMAIL, INS_EFFECTIVE, INS_EXPIRY}, ...]
                      │     = vehicles expiring within 60 days, overdue, or with no insurance on record
                      ├─ 2 CASES + REMINDERS   clean -> one case per vehicle (ops.cases) -> reminders (30/14/7 days); automatic delivery follows the saved Reminders-tab setting
                      │                        no email / overdue / uninsured / 7 days left without a document -> CALL LIST
                      ├─ 3 CHECK THE PENDING CASES
-                     │     a read new driver emails; match each to a case (token, sender, plate)
+                     │     a read new driver emails; match each to a case (token, sender, plate); auto-replies, floods, oversized
+                     │       files, duplicates and early renewals are handled first (section 4)
                      │     b OCR (text layer or RapidOCR) -> markdown file -> classify (COI / cover letter / other) -> LLM fills the JSON
                      │     c five checks -> hard failure: RESUBMISSION_REQUESTED (driver emailed) | soft: NEEDS_REVIEW | none: AUTO_VERIFIED
                      │       one LLM call: "<n> hard and <m> soft checks failed. <reason>"
+                     ├─ DAY 0  expired vehicles with no cover note running -> due for de-association (an officer removes them)
                      └─ 4 REFRESH the dashboard tables
 
  weekly (Mondays)    unanswered rejections get the next email; rejected cases near expiry -> call list; cover notes about to lapse are chased
@@ -51,7 +54,7 @@ Every step is idempotent (events carry idempotency keys), so a run every 30 minu
 | `ingestion/` | `run_fms_query`: FMS JSON list -> clean -> cases | `clean.py`, `cases.py`, `reminders.py`, `mail_ingest.py` |
 | `ocr_extraction/` | `extract_pending`, `extract_document`: OCR -> markdown -> LLM | `ocr.py`, `markdown.py`, `classify.py`, `llm_fields.py`, `fields.py`, `patterns.py` |
 | `validate_insurance/` | `route_pending`: check each extracted document, route it | `checks.py` (the 5 checks), `routing.py`, `summary.py`, `responses.py` |
-| `actions/` | `approve`, `bulk_approve`, `request_resubmission`, `escalate`: the officer and the FMS write | `followup.py` (weekly) |
+| `actions/` | `approve`, `bulk_approve`, `request_resubmission`, `escalate`, `deassociate`, `reconcile`: the officer and the FMS write | `followup.py` (weekly) |
 | `app/` | the Streamlit review app | `service.py`, `dashboard.py`, `reporting.py` |
 | `eval/` | `check_documents`: why did OCR / the LLM fail on a test document | none (one file) |
 | `simulate_connection/` | wires the fake FMS and fake mailbox into the adapter factory | `fms_db.py`, `mailbox.py` |
@@ -87,7 +90,7 @@ Every step is idempotent (events carry idempotency keys), so a run every 30 minu
 2. **Clean** (`clean.py`): plate upper-cased and checksum-tested (`cdg_common/vehicle.py`), duplicates dropped, `days_to_expiry`, **bucket (days to expiry)** from `Shared/Common/cdg_common/ref_data/bucket_boundaries.csv` (`EXPIRED`, `0-1`, `2-7`, `8-14`, `15-30`, `31-60`, `>60`), exception codes `NO_INSURANCE_ON_RECORD`, `OVERDUE`, `NO_EMAIL`, `DATA_ERROR`, `RENTAL_ENDED`.
 3. **Cases** (`cases.py`): one case per vehicle per policy cycle; `dr10.gold_insurance_cases` is the flat view the app reads.
 3b. **Day 0** (`deassociation.py`, at the end of the daily run, after the day's documents are routed): once a vehicle's insurance has expired it is **due** to be de-associated from its driver in FMS (`DEASSOCIATION_DUE`, queue column **FMS** = `due for removal`). Nothing is removed automatically: an officer removes vehicles in the Queue tab with **Bulk de-associate** (like bulk approve) or one case at a time with **De-associate from FMS** (`actions/main.deassociate`); each removal is an officer approval in the audit trail. A cover note the driver has sent (auto-verified, needs review or approved, not sent back) keeps the vehicle off the list until the cover note's end date has passed too (`DEASSOCIATION_HELD`, `kept: cover note`). A driver still logged into the Driver App blocks the removal: the case goes on the **call list** (`DEASSOCIATION_BLOCKED`, `logged in: call driver`), and after the call the officer presses **Driver has logged out**. The case and the driver stay known to DR-10 (FMS keeps the last driver), so reminders and calls continue; approving a valid renewal associates the vehicle again. FMS logs these changes in `assignment_log`, apart from `update_log`. In the mock data, `vehicles.csv` → `app_logged_in` marks the logged-in drivers.
-4. **Reminders** (`reminders.py`, calendar `reminder_calendar.csv`), only for cases in `NEW`, `REMINDED`, `ESCALATED` with identifiable insurance expiring within 30, 14, or 7 days (only the most advanced due reminder is kept). Overdue and uninsured vehicles do not receive reminders; they remain on the officer call list. Automatic delivery is off by default and is saved in `ops.reminder_settings`. When enabled, daily runs send eligible D-30/D-14/D-7 reminders, and enabling it immediately sends eligible pending drafts. The Reminders tab also lets an officer review or send drafts manually. Drafts with missing driver email/name, vehicle registration, or required expiry date remain flagged and are never auto-sent. A case goes on the **call list** once (`CALL_TASK_CREATED`, status `ESCALATED`, next action `CALL`) when it has no email, is overdue or uninsured, or has no document 7 days or less before expiry.
+4. **Reminders** (`reminders.py`, calendar `reminder_calendar.csv`), only for cases in `NEW`, `REMINDED`, `ESCALATED` with identifiable insurance expiring within 30, 14, or 7 days (only the most advanced due reminder is kept). Overdue and uninsured vehicles do not receive reminders; they remain on the officer call list. Automatic delivery is off by default and is saved in `ops.reminder_settings`. When enabled, daily runs send eligible D-30/D-14/D-7 reminders, and enabling it immediately sends eligible pending drafts. The Reminders tab also lets an officer review or send drafts manually. Drafts with missing driver email/name, vehicle registration, or required expiry date remain flagged and are never auto-sent. A reminder the mail server refuses is logged on its case (`REMINDER_SEND_FAILED`), stays pending and is tried again on the next run; it never stops the daily run or the other reminders. A case goes on the **call list** once (`CALL_TASK_CREATED`, status `ESCALATED`, next action `CALL`) when it has no email, is overdue or uninsured, or has no document 7 days or less before expiry.
 
 ---
 
@@ -95,11 +98,22 @@ Every step is idempotent (events carry idempotency keys), so a run every 30 minu
 
 A message is matched to a case by (1) the `[DR10-…]` token, (2) the sender address equal to a driver email in FMS (exactly one open case), (3) a single plate in subject/body, and later (4) the plate **inside** the document. Otherwise it is `UNMATCHED` and an officer links it in the app. Images under 200×120 or named like a signature/logo are `IGNORED_NOISE`; identical files are `DUPLICATE`; others are stored under `insurance_docs/<date>/` and PDFs are tested for encryption. Text-only replies are stored and not extracted (an officer reads them). Table: `dr10.inbound_docs`.
 
+What drivers actually send is handled before anything is read (thresholds in `config.yml`):
+
+- **Automatic replies** (out-of-office, mail-server notices, `no-reply` senders) are recorded as `IGNORED_AUTO_REPLY` and never reach an officer.
+- **Floods:** mail from one address beyond `max_emails_per_sender_per_day` (30) stays in the mailbox for the next run.
+- **Large files:** an attachment over `max_attachment_mb` (20) is `TOO_LARGE`, not read, and the driver is asked for a smaller file.
+- **Duplicates:** the same file twice for the same case is `DUPLICATE`; sent again after it was rejected, the driver is told why it still cannot be accepted (`already_rejected_email`). The same file for two vehicles (a fleet schedule) is read for each.
+- **No attachment:** an email without a document for a case still waiting for one gets a short reply (`no_attachment_email`); an officer also reads it.
+- **Early renewal:** a document for a vehicle with no case yet opens the case the FMS query would open later, if its FMS expiry is within `early_renewal_window_days` (90).
+
+Each automatic reply is sent once (`AUTO_REPLY_SENT` with an idempotency key).
+
 ---
 
 ## 5. Daily step 3b: OCR → markdown → LLM → JSON (`ocr_extraction/main.py`)
 
-1. **Read the file** (`ocr.py`): PDFs with a text layer use `pdfplumber`; scans and photos use **RapidOCR** (`rapidocr-onnxruntime`; no Tesseract). Encrypted PDF → `ENCRYPTED_DOC`; fewer than 40 characters → `UNREADABLE`.
+1. **Read the file** (`ocr.py`): PDFs with a text layer use `pdfplumber`; scans and photos use **RapidOCR** (`rapidocr-onnxruntime`, pinned to 1.2.3 because 1.4.x reads the Income scan's plate differently; no Tesseract). Encrypted PDF → `ENCRYPTED_DOC`; fewer than 40 characters → `UNREADABLE`.
 2. **Markdown** (`markdown.py`): `<root>/markdown/<doc_key>.md` (`## Page n`, `Label   Value` rows become `| a | b |`).
 3. **Classify** (`classify.py`): a keyword check on the title block gives `COI`, `COVER_LETTER` or `OTHER`. **`OTHER` is never sent to the LLM.**
 4. **LLM** (`llm_fields.py`): the first 3,500 characters of the markdown plus a fixed prompt; the model returns JSON `vehicle_no, policy_holder, insurer, policy_no, start, end, issue, end_candidates, doc_type`. The answer is normalised (ISO dates, plate repaired against its checksum) and every value is checked to be **literally in the document text** (`grounded`).
@@ -131,14 +145,23 @@ Tables: `dr10.check_results` (one row per document per check: `rule_id, name, st
 
 **What the five checks deliberately do not check** (removed to keep validation to what decides whether the insurance is valid): policy-holder name vs the driver, approved insurer, policy-number format, period length, private-hire wording, gap between old and new cover, conflicting dates, OCR scan quality. A valid policy in someone else's name, or with a gap, now passes. Add a check to `checks.py` (and its reason to `reason_catalog.csv`) if CDG needs one back.
 
+**Optional checks (off by default).** Four more checks are written and tested but run only when listed in `config.yml` → `checks.extra`. Each one only sends a document to an officer (soft), never rejects it:
+
+| # | Check | Catches |
+|---|---|---|
+| R6 | The document gives a single expiry date | a second, conflicting expiry printed on the document (an edited date) |
+| R7 | The new cover starts without a gap | a new policy that starts days after the old cover ends |
+| R8 | The policy number is not used by another vehicle | the same policy number already approved for a different vehicle |
+| R9 | No instructions hidden in the document text | text written to steer the LLM ("ignore previous instructions" …), flagged `SUSPICIOUS_TEXT` at extraction |
+
 ---
 
 ## 7. Officer, FMS update, follow-up (`actions/`, `app/`)
 
-- **Approve** (`actions/main.approve`): only `AUTO_VERIFIED` / `NEEDS_REVIEW`. The officer may edit start, end, insurer, policy number, holder (kept in `dr10.officer_corrections`). An `APPROVED` event with an id is written and flushed; `ctx.fms.update_insurance` **refuses the write unless that id exists in the audit trail**; the document is attached; officer time is logged. A cover note → `INTERIM_COVER`; a COI → `FMS_UPDATED`, acknowledgement emailed, `CLOSED`.
+- **Approve** (`actions/main.approve`): only `AUTO_VERIFIED` / `NEEDS_REVIEW`. The officer may edit start, end, insurer, policy number, holder (kept in `dr10.officer_corrections`). An `APPROVED` event with an id is written and flushed; `ctx.fms.update_insurance` **refuses the write unless that id exists in the audit trail**; the document is attached; officer time is logged. A cover note → `INTERIM_COVER`; a COI → `FMS_UPDATED`, acknowledgement emailed, `CLOSED`. It runs in three saved steps (`attrs.pending_approval`): the approval; then FMS and the matching case status; then the driver's email and closing. If it stops part-way, approving again or the daily run's first step (`reconcile`) finishes the same approval, so nothing is approved, written to FMS or emailed twice. If two officers change the same case at once, the second save is refused (`ConcurrentCaseUpdate`) and the officer is asked to reload, instead of one change silently overwriting the other.
 - **Bulk approve**: `AUTO_VERIFIED` only, not cover notes. **Request resubmission**: needs a hard reason. **Escalate**: puts the case on the call list.
 - **Weekly** (`actions/followup.py`): unanswered rejections get the next email every 7 days; a rejected case with 7 days or less to expiry goes on the call list; a cover note with 4-10 days left is chased, with 3 or fewer escalated. The weekly command also reports `compliance_gaps` (vehicles already lapsed that no open case is handling): it must be 0.
-- **App** (`app/main.py`): *Queue* (filters: status, **bucket (days to expiry)**, reason, text; bulk approve), *Case review* (document image, hard / soft / passed counts, the summary, each field marked found / not found in the document, the five checks, actions, history), *Reminders* (automatic-delivery toggle, pending drafts by type, message edits to fix identification issues, per-message send when all inputs are valid, **Send all** which skips drafts with issues, and a sent-reminder log filtered to the last 7, 14 or 30 days), *Unmatched mail*, and *Dashboard* (open cases **grouped** by status, bucket or both and **sorted** by bucket in day order or by number of cases, plus the other tiles).
+- **App** (`app/main.py`): *Queue* (filters: status, **bucket (days to expiry)**, reason, text; bulk approve), *Case review* (document image, hard / soft / passed counts, the summary, each field marked found / not found in the document, the five checks, actions, history), *Reminders* (automatic-delivery toggle, pending drafts by type, message edits to fix identification issues, per-message send when all inputs are valid, **Send all** which skips drafts with issues, and a sent-reminder log filtered to the last 7, 14 or 30 days), *Unmatched mail*, and *Dashboard* (four cards: open cases, ready for an officer, needs attention, at risk; open cases by status and by days to expiry; follow-up activity, including reminders sent and reminders waiting; performance: auto-verified share, days to FMS update, 5-day SLA; the open-case backlog per day; and, in expanders, the table **grouped** by status, bucket or both and **sorted** by bucket or by number of cases, every SQL tile, and a CSV download).
 
 ---
 
@@ -168,9 +191,10 @@ Everything that is not code is in `config.yml`; nothing is hard-coded in the mod
 | `sim` | the Driver Relations mailbox address, the simulation folder, the mock FMS database file, the mailbox folder, the time stamped on the test-document emails | `simulate_connection/`, `context.py`, `synthesise_mock_data/main.py`, the email senders |
 | `paths` | the test-pack folder and the mock-data folder (relative to the file) | `paths.py` |
 | `llm` | the Databricks endpoint, our usage budget, answer sizes for the two calls | `cdg_common/llm.py`, `ocr_extraction`, `validate_insurance/summary.py` |
-| `thresholds` | `min_remaining_days` 30, `cover_note_days` 30, `interim_extension_months` 1, `report_window_days` 60, `resubmission_followup_days` 7, `call_task_days` 7, `ocr_min_confidence` 0.5, `unreadable_min_chars` 40, `llm_max_chars` 3500, `chase_no_insurance` 1, `review_seconds_per_case` 45, `bulk_approve_seconds_per_case` 4 (each has a comment) | checks, reminders, follow-up, extraction |
+| `thresholds` | `min_remaining_days` 30, `cover_note_days` 30, `interim_extension_months` 1, `report_window_days` 60, `resubmission_followup_days` 7, `call_task_days` 7, `ocr_min_confidence` 0.5, `unreadable_min_chars` 40, `llm_max_chars` 3500, `chase_no_insurance` 1, `review_seconds_per_case` 45, `bulk_approve_seconds_per_case` 4, `early_renewal_window_days` 90, `max_attachment_mb` 20, `max_emails_per_sender_per_day` 30 (each has a comment) | checks, reminders, follow-up, extraction |
 | `reminder_calendar` | reminders at 30 / 14 / 7 days and the 7-day call task | `ingestion/reminders.py`, `app/main.py` |
-| `reason_catalog`, `templates` | driver wording of each reason and the hard reasons an officer may pick; the eight email templates (no SMS) | `validate_insurance/responses.py`, `actions/main.py`, `app/main.py` |
+| `checks` | `extra`: the optional checks R6-R9 to run after R1-R5 (empty by default) | `validate_insurance/checks.py` |
+| `reason_catalog`, `templates` | driver wording of each reason and the hard reasons an officer may pick; the eleven email templates (no SMS). `overdue_email` and `no_insurance_email` are not sent any more: overdue and uninsured vehicles are call-list only | `validate_insurance/responses.py`, `actions/main.py`, `app/main.py` |
 
 Shared across workflows and still in `Shared/Common/cdg_common/ref_data/`: `bucket_boundaries.csv` (the "bucket (days to expiry)" labels) and `sg_public_holidays.csv`.
 
