@@ -23,7 +23,7 @@ def test_one_config_file_holds_the_settings_and_the_business_tables():
         ("reminder_1", 30, "REMIND"), ("reminder_2", 14, "REMIND"),
         ("reminder_3", 7, "REMIND"), ("call_task", 7, "CALL_TASK"),
     ]
-    assert cfg.reasons()["EXPIRED"]["severity"] == "hard" and cfg.reasons()["EXPIRING_SOON"]["severity"] == "soft" and len(cfg.templates) == 8
+    assert cfg.reasons()["EXPIRED"]["severity"] == "hard" and cfg.reasons()["EXPIRING_SOON"]["severity"] == "soft" and len(cfg.templates) == 11
     assert not [k for k in cfg.templates if k.endswith("_sms")]
     assert cfg.bucket_boundaries()[1] == (1, "0-1")                                                      # the shared bucket labels still load
 

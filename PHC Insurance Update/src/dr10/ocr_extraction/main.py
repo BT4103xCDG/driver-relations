@@ -6,6 +6,8 @@ Supporting files: ocr.py (text layer or RapidOCR), markdown.py, classify.py, llm
 """
 from __future__ import annotations
 
+import re
+
 import time
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from cdg_common.llm import LlmClient, LlmError
 
 from .. import states
 from ..context import Context
+from ..ingestion.cases import open_early_renewal_case
 from ..ingestion.mail_ingest import BRONZE_DOCS, open_case_index
 from .classify import classify
 from .fields import FIELD_NAMES, Extraction, extraction_to_json
@@ -24,6 +27,9 @@ from .markdown import save_markdown, to_markdown
 from .ocr import DocText, EncryptedDocument, read_document
 
 SILVER = "dr10.extractions"
+#: wording that addresses the model rather than describing insurance: a sign someone is trying to steer the extraction
+SUSPICIOUS_TEXT = re.compile(r"ignore (all |the )?(previous|above|prior) (instructions|text)|disregard (the )?(previous|above)|system prompt|"
+                             r"you are (an? )?(ai|assistant|language model)|(return|output|answer) (only )?(json|the following)|\bas an ai\b", re.I)
 
 
 # ---- one document -------------------------------------------------------------------------------------------------------
@@ -46,6 +52,8 @@ def extract_text(text: DocText, title: str, llm: LlmClient | None, markdown_dir:
         return Extraction(doc_type=doc_type, markdown_uri=uri, flags=["EXTRACTION_FAILED"], note=error, **base)
     ex.doc_type = ex.doc_type if ex.doc_type in ("COI", "COVER_LETTER", "OTHER") else doc_type
     ex.ocr_conf, ex.engine, ex.markdown_uri = base["ocr_conf"], base["engine"], uri
+    if SUSPICIOUS_TEXT.search(markdown):                             # text written to steer the model; check R9 sends it to an officer
+        ex.flags.append("SUSPICIOUS_TEXT")
     return ex
 
 
@@ -107,6 +115,8 @@ def extract_pending(ctx: Context, limit: int | None = None) -> dict[str, int]:
         case_id, method = (doc.matched_case_id if isinstance(doc.matched_case_id, str) else None), doc.match_method
         if case_id is None:                                          # fourth chance: the plate inside the document
             plate = ex.value("vehicle_no")
+            if plate and not index.get(plate) and (opened := open_early_renewal_case(ctx, book, plate)):   # an early renewal: open its case
+                index[plate] = [book.get(opened)]
             if plate and len(index.get(plate, [])) == 1:
                 case_id, method = index[plate][0]["case_id"], "document_plate"
                 book.transition(case_id, states.DOC_RECEIVED, reason=f"document {doc.doc_key} plate match", event_type="DOC_RECEIVED",

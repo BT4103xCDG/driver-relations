@@ -6,6 +6,12 @@
     R4  it extends the cover FMS already holds
     R5  the values the LLM returned are really written in the document
 
+Optional checks, switched on in config.yml (`checks.extra`); each failure is soft, so it only sends the document to an officer:
+    R6  the document gives one expiry date (two different ones suggest an altered document)
+    R7  the new cover starts by the day after the current FMS expiry (no gap in cover)
+    R8  the policy number is not already on file for another vehicle
+    R9  the text holds no instructions aimed at the model (an attempt to steer the extraction)
+
 They run in this order. Each gives PASS, FAIL (with a one-sentence reason) or SKIPPED (an earlier check made it meaningless).
 A `hard` failure sends the document back to the driver, a `soft` failure sends it to an officer, no failure = AUTO_VERIFIED.
 """
@@ -23,7 +29,8 @@ from ..ocr_extraction.fields import Extraction
 
 #: when several reasons apply, the first in this list is the one reported to the driver / shown first to the officer
 PRECEDENCE = ["ENCRYPTED_DOC", "UNREADABLE", "NOT_INSURANCE", "EXTRACTION_FAILED", "VEHICLE_MISMATCH", "MISSING_VEHICLE", "MISSING_EXPIRY",
-              "EXPIRED", "NOT_A_RENEWAL", "EXPIRING_SOON", "UNVERIFIED_EXTRACTION"]
+              "EXPIRED", "NOT_A_RENEWAL", "EXPIRING_SOON", "UNVERIFIED_EXTRACTION", "SUSPICIOUS_TEXT", "CONFLICTING_EXPIRY", "COVERAGE_GAP",
+              "POLICY_REUSED"]
 
 
 @dataclass
@@ -125,6 +132,43 @@ def r5_grounded(f: Facts) -> RuleResult:
     return _pass("R5", R5)
 
 
+R6 = "The document gives a single expiry date"
+R7 = "The new cover starts without a gap"
+R8 = "The policy number is not used by another vehicle"
+R9 = "No instructions hidden in the document text"
+
+
+def r6_one_expiry(f: Facts) -> RuleResult:
+    dates = sorted({d for d in (parse_any(c) for c in [f.ex.value("end"), *f.ex.end_candidates]) if d})
+    if len(dates) > 1:
+        return _fail("R6", R6, "soft", "CONFLICTING_EXPIRY", f"the document shows {len(dates)} expiry dates: {', '.join(iso(d) for d in dates)}")
+    return _pass("R6", R6)
+
+
+def r7_no_gap(f: Facts) -> RuleResult:
+    start, cur = parse_any(f.ex.value("start")), f.cc.current_expiry
+    if start is None or cur is None:
+        return _skip("R7", R7, "no start date on the document, or no current expiry in FMS")
+    if start > cur + timedelta(days=1):
+        return _fail("R7", R7, "soft", "COVERAGE_GAP", f"cover ends {iso(cur)} in FMS but the new policy starts {iso(start)}: "
+                                                         f"{(start - cur).days - 1} day(s) uninsured")
+    return _pass("R7", R7, f"starts {iso(start)}")
+
+
+def r8_policy_unique(f: Facts) -> RuleResult:
+    policy = (f.ex.value("policy_no") or "").upper()
+    owner = (f.cc.policies or {}).get(policy) if policy else None
+    if owner and owner != f.cc.veh_regn:
+        return _fail("R8", R8, "soft", "POLICY_REUSED", f"policy {policy} is already on file for {owner}")
+    return _pass("R8", R8)
+
+
+def r9_no_instructions(f: Facts) -> RuleResult:
+    if "SUSPICIOUS_TEXT" in f.ex.flags:
+        return _fail("R9", R9, "soft", "SUSPICIOUS_TEXT", "the text contains wording aimed at the model rather than insurance details")
+    return _pass("R9", R9)
+
+
 #: what each check reads: the extraction JSON fields, and what it compares them with (shown by scripts/check_json.py and docs)
 READS = {
     "R1": "flags (ENCRYPTED_DOC, UNREADABLE, EXTRACTION_FAILED), doc_type",
@@ -132,11 +176,24 @@ READS = {
     "R3": "fields.end, end_candidates, doc_type  vs  the run date and min_remaining_days",
     "R4": "fields.end  vs  the expiry FMS holds for the vehicle",
     "R5": "grounded.vehicle_no, grounded.end (and the fields they belong to)",
+    "R6": "fields.end, end_candidates",
+    "R7": "fields.start  vs  the expiry FMS holds for the vehicle",
+    "R8": "fields.policy_no  vs  the policy numbers FMS holds for other vehicles",
+    "R9": "flags (SUSPICIOUS_TEXT)",
 }
 
 CHECKS: list[tuple[str, str, Callable[[Facts], RuleResult]]] = [
     ("R1", R1, r1_readable), ("R2", R2, r2_vehicle), ("R3", R3, r3_not_expired), ("R4", R4, r4_extends), ("R5", R5, r5_grounded),
 ]
+#: the optional checks, by id; config.yml `checks.extra` lists the ones that run (after R1-R5)
+EXTRA_CHECKS: dict[str, tuple[str, Callable[[Facts], RuleResult]]] = {
+    "R6": (R6, r6_one_expiry), "R7": (R7, r7_no_gap), "R8": (R8, r8_policy_unique), "R9": (R9, r9_no_instructions),
+}
+
+
+def active_checks(cfg: Config) -> list[tuple[str, str, Callable[[Facts], RuleResult]]]:
+    extra = [rid for rid in (cfg.get("checks.extra", []) or []) if rid in EXTRA_CHECKS]
+    return CHECKS + [(rid, *EXTRA_CHECKS[rid]) for rid in extra]
 
 
 def run_checks(ex: Extraction, cc: CaseContext, cfg: Config) -> list[RuleResult]:
@@ -144,7 +201,7 @@ def run_checks(ex: Extraction, cc: CaseContext, cfg: Config) -> list[RuleResult]
     candidates = [d for d in (parse_any(c) for c in ex.end_candidates) if d]
     facts = Facts(ex, cc, cfg, end, max(candidates + [end]) if end else None)
     out: list[RuleResult] = []
-    for rid, name, check in CHECKS:
+    for rid, name, check in active_checks(cfg):
         if out and rid != "R1" and not out[0].passed:                    # R1 failed: nothing else can be judged
             out.append(_skip(rid, name, "R1 failed"))
         else:

@@ -53,6 +53,12 @@ thresholds:
   bulk_approve_seconds_per_case: 4      # Simulated officer time per case when bulk-approving AUTO_VERIFIED (AR3)
   chase_no_insurance: 1      # 1 = open cases for vehicles with no insurance on record; 0 = list them only (see data profile)
   llm_max_chars: 3500      # Characters of OCR markdown sent to the LLM per document (keeps within the token-per-minute limits)
+  early_renewal_window_days: 90      # A document for a vehicle with no case yet opens one if its FMS expiry is within this many days
+  max_attachment_mb: 20      # Larger attachments are not read: the driver is asked for a smaller file
+  max_emails_per_sender_per_day: 30      # Mail beyond this from one address waits for the next daily run (protects the officer queue and the LLM budget)
+
+checks:                               # extra checks, off until the team agrees (each one only sends documents to an officer, never rejects)
+  extra: []                           # any of R6 (conflicting expiry dates), R7 (gap in cover), R8 (policy number on another vehicle), R9 (instructions in the text)
 
 reminder_calendar:                    # when reminder drafts are created; the call_task row puts a case on the officer call list
   - {workflow: dr10, profile: default, step: reminder_1, offset_days: 30, action: REMIND, channel: draft, active: 1}
@@ -74,6 +80,10 @@ reason_catalog:                       # driver wording of each reason; hard reas
   - {code: EXPIRING_SOON, severity: soft, driver_message: ""}
   - {code: EXTRACTION_FAILED, severity: soft, driver_message: ""}
   - {code: UNVERIFIED_EXTRACTION, severity: soft, driver_message: ""}
+  - {code: CONFLICTING_EXPIRY, severity: soft, driver_message: ""}
+  - {code: COVERAGE_GAP, severity: soft, driver_message: ""}
+  - {code: POLICY_REUSED, severity: soft, driver_message: ""}
+  - {code: SUSPICIOUS_TEXT, severity: soft, driver_message: ""}
 
 templates:                            # emails only: no SMS. Placeholders: {token} {veh} {name} {expiry} {days_text} {reason_text} {start} {end} {until}
   reminder_email:
@@ -100,3 +110,12 @@ templates:                            # emails only: no SMS. Placeholders: {toke
   ack_email:
     subject: "[{token}] Insurance updated for {veh}"
     body: "Dear {name},\n\nThank you. We have updated the insurance for vehicle {veh}: valid from {start} to {end}.\n\nNo further action is needed.\n\nDriver Relations, ComfortDelGro"
+  already_rejected_email:
+    subject: "[{token}] We already received this document for {veh}"
+    body: "Dear {name},\n\nYou sent us the same document as before for vehicle {veh}. We could not accept it the first time:\n\n{reason_text}\n\nPlease reply to this email with a different, corrected document (PDF or photo). Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+  no_attachment_email:
+    subject: "[{token}] No document attached for {veh}"
+    body: "Dear {name},\n\nWe received your email about vehicle {veh}, but there was no document attached. If you meant to send your certificate of insurance, please reply to this email with it attached (PDF or photo). Keep the subject line unchanged.\n\nAn officer will also read your message.\n\nDriver Relations, ComfortDelGro"
+  too_large_email:
+    subject: "[{token}] Your file was too large ({veh})"
+    body: "Dear {name},\n\nThe file you sent for vehicle {veh} is larger than {limit_mb} MB, so we could not open it. Please reply with a smaller PDF or a photo of the certificate. Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
