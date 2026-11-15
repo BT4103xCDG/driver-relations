@@ -92,6 +92,8 @@ def render_result(fixture: PortalFixture | None, as_at: date) -> str:
                f"<p style='color:#b21f2d'>The information contained herein is correct as at {as_at:%d-%m-%Y}</p>")
     if fixture is None:
         return heading + "<p>No record found</p>"
+    # A licence whose expiry has passed shows as Expired, as the real portal would.
+    status = "Expired" if fixture.expiry < as_at else fixture.licence_status
     # Requirements are only stated for a driver who is due for renewal.
     requirements = "" if not fixture.due_for_renewal else (
         "<h4>RENEWAL REQUIREMENTS</h4>"
@@ -103,7 +105,7 @@ def render_result(fixture: PortalFixture | None, as_at: date) -> str:
             "<table style='width:100%;border-collapse:collapse' border='1' cellpadding='10'>"
             "<thead style='background:#bbb8ca;color:#202020'><tr><th>VL Type</th><th>Status</th><th>Expiry Date</th></tr></thead>"
             f"<tbody><tr><td>{escape(fixture.licence_type)}</td>"
-            f"<td>{escape(fixture.licence_status)}</td><td>{fixture.expiry:%d-%m-%Y}</td></tr></tbody></table>"
+            f"<td>{escape(status)}</td><td>{fixture.expiry:%d-%m-%Y}</td></tr></tbody></table>"
             f"<p>{escape(fixture.eligibility_message)}</p>" + requirements)
 
 

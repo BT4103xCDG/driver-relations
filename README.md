@@ -5,7 +5,7 @@ Workflows that help CDG's Driver Relations team keep driver and vehicle records 
 | Workflow | What it does | Read more |
 |---|---|---|
 | **DR-10: PHC insurance update** | Finds private-hire cars with expiring insurance, emails reminders, reads returned documents with OCR and an LLM, runs five checks, and sends the results to an officer review app | [PHC Insurance Update/README.md](PHC%20Insurance%20Update/README.md) |
-| **DR-13: Vocational license (taxi) update** | A Streamlit app that lists taxi drivers with expiring licences, checks them against simulated OneMotoring and Traffic Police portals, plans reminders and follow-ups, and takes officer decisions | [Vocational License (Taxi) Update/README.md](Vocational%20License%20(Taxi)%20Update/README.md) |
+| **DR-13: Vocational license (taxi) update** | A Streamlit app that lists taxi drivers with expiring licences, checks them against simulated OneMotoring and Traffic Police portals, sends the first SMS reminder automatically, plans follow-up calls, and takes officer decisions and vehicle returns | [Vocational License (Taxi) Update/README.md](Vocational%20License%20(Taxi)%20Update/README.md) |
 
 ```
 Common/                            Shared platform used by both (cdg_common)
@@ -36,7 +36,7 @@ python3.12 -m venv .venv
 CDG_RUN_DATE=2026-10-25 .venv/bin/python -m streamlit run "Vocational License (Taxi) Update/app.py"
 ```
 
-This needs no login and no extra files. Data goes to `work/simulated_fms/`.
+This needs no login and no extra files. Data goes to `Vocational License (Taxi) Update/work/simulated_fms/`.
 
 ### DR-10: simulation demo
 
@@ -84,7 +84,13 @@ Always pass `--root .data`, because the scripts' default location is the folder 
 PYTHONPATH="Common:PHC Insurance Update/src" .venv/bin/python -m pytest Common/tests "PHC Insurance Update/tests"
 ```
 
-These cover the shared platform and DR-10. Add the test pack first, because many DR-10 tests depend on it. Even with the pack, 5 tests are expected to fail on a fresh clone: 3 because of how OCR reads `Income.png`, and 2 because of a test image git does not track. The [DR-10 README](PHC%20Insurance%20Update/README.md#known-issues) explains both. DR-13 has no tests in this repository.
+These cover the shared platform and DR-10. Add the test pack first, because many DR-10 tests depend on it. Even with the pack, 5 tests are expected to fail on a fresh clone: 3 because of how OCR reads `Income.png`, and 2 because of a test image git does not track. The [DR-10 README](PHC%20Insurance%20Update/README.md#known-issues) explains both.
+
+DR-13's tests cover its Databricks storage, the past-expiry worklist, vehicle returns and their dates, and the automatic first SMS, and run on their own:
+
+```bash
+.venv/bin/python -m pytest "Vocational License (Taxi) Update/tests"
+```
 
 ## On Databricks
 
@@ -97,8 +103,8 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | **DR-10 documents** | Files in `.data/` | Unity Catalog volume `<catalog>.dr10.files` |
 | **LLM** (DR-10 only) | Databricks endpoint, using your CLI login | The same endpoint, using the workspace identity |
 | **Apps** | `streamlit run` on your laptop | Databricks Apps |
-| **DR-13 state** | Files in `work/simulated_fms/` | The app's local disk, backed up to a Unity Catalog volume |
-| **Simulated FMS** | Local files | The compute's local disk, rebuilt from `mock_data/` for DR-10 and restored from the backup for DR-13 |
+| **DR-13 state** | Files in `Vocational License (Taxi) Update/work/simulated_fms/` | The app's local disk, mirrored to Delta tables in `<catalog>.dr13` through a SQL warehouse |
+| **Simulated FMS** | Local files | The compute's local disk, rebuilt from `mock_data/` for DR-10 and from the Delta tables for DR-13 |
 
 ### Current status
 
@@ -107,7 +113,7 @@ The same code runs on Databricks. What changes is where it runs and where state 
 | DR-10 notebooks | Each step was tried on serverless on 2026-10-26, deployed from the original workspace. A clean end-to-end run is still to do |
 | DR-10 scheduled job | Not yet run as a schedule. It should stay paused until a real FMS and mailbox replace the simulation |
 | DR-10 review app | Has an `app.yaml`, but has not been run on Databricks Apps |
-| DR-13 app | Has the storage code, but no deployment definition in this repository and no test from here |
+| DR-13 app | Has an `app.yaml` in its own folder, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
 
 The DR-10 details are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md).
 
@@ -130,14 +136,8 @@ The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.p
 
 **DR-13 app**
 
-1. Create a Unity Catalog volume for the backups, and give the app's identity read and write access to it.
-2. Add an `app.yaml` and a `requirements.txt` at the repository root. The app needs the root as its source folder because it also imports from `Common/`. The `app.yaml` would look like this:
-
-   ```yaml
-   command: ["streamlit", "run", "Vocational License (Taxi) Update/app.py", "--server.port", "8000"]
-   env:
-     - name: DR13_STATE_VOLUME
-       value: /Volumes/<catalog>/<schema>/<volume>
-   ```
-
-3. Deploy the repository root as a Databricks App. It seeds itself on first start.
+1. Create the schema, `<catalog>.dr13` by default. Set `databricks.catalog` and `databricks.schema` in `Vocational License (Taxi) Update/config.yml` if yours differ.
+2. Run `"Vocational License (Taxi) Update/scripts/vendor_common.sh"`. Only the DR-13 folder is uploaded, so this copies the shared `Common/cdg_common` into its `src/`. Run it before every deploy, because the copy does not update itself.
+3. Deploy `Vocational License (Taxi) Update/` as a Databricks App, using its `app.yaml` and `requirements.txt`, with a SQL warehouse attached as the `sql-warehouse` resource.
+4. Give the app's identity `CAN USE` on the warehouse, and `USE CATALOG`, `USE SCHEMA`, `CREATE TABLE`, `SELECT` and `MODIFY` on the schema.
+5. Start the app. It seeds itself on first start, and rebuilds from the Delta tables after that.

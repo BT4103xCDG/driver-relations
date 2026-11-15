@@ -6,7 +6,7 @@ import sqlite3
 
 import pandas as pd
 
-PROJECT=Path(__file__).resolve().parents[3]
+PROJECT=Path(__file__).resolve().parents[2]      # the DR-13 folder; its work/ holds local settings
 DATABASE_KEYS={'case_history.sqlite3':'cases','followups.sqlite3':'followups',
                'messages.sqlite3':'sms','officer_decisions.sqlite3':'decisions','demo_scenarios.sqlite3':'scenarios'}
 _BACKENDS={}

@@ -1,5 +1,5 @@
-# Dependencies of the DR-13 Streamlit app. Run from the repo root:
-#   streamlit run "Vocational License (Taxi) Update/app.py"
+# Dependencies of the DR-13 Streamlit app, locally and as a Databricks App (app.yaml in this folder).
+# Locally, run from the repo root: streamlit run "Vocational License (Taxi) Update/app.py"
 pandas>=2.2,<3
 openpyxl>=3.1,<4                 # reads Data/CDG_VL_Report_500.xlsx when seeding the simulated FMS
 pyarrow>=15

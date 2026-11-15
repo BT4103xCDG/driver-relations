@@ -14,7 +14,7 @@ else:
 
 project_root = activity_folder.parent
 # Shared/Common locally; Common/ at the top of the driver-relations repo.
-sys.path[:0] = [str(activity_folder / "src"), str(project_root / "Shared" / "Common"), str(project_root / "Common")]
+sys.path[:0] = [str(project_root / "Shared" / "Common"), str(project_root / "Common"), str(activity_folder / "src")]
 from cdg_common.storage import LocalTableStore
 from dr13.fms_input import seed_source
 from dr13.fms_setup import initialise_local_fms, read_fms_report
@@ -33,7 +33,7 @@ if real_drivers_file.is_file():
     print(f"Adding Real Drivers from: {real_drivers_file.relative_to(project_root)} (licence expiries from {runtime.run_date:%d %b %Y})")
 result = initialise_local_fms(source_file, data_root, real_drivers=real_drivers_file, run_date=runtime.run_date)
 print("Created local fake FMS tables." if result.created else "Using existing fake FMS tables; no data was reset."
-      + (" Delete work/simulated_fms to pick up Real Drivers changes." if real_drivers_file.is_file() else ""))
+      + (" Delete 'Vocational License (Taxi) Update/work/simulated_fms' to pick up Real Drivers changes." if real_drivers_file.is_file() else ""))
 for table_name, count in result.row_counts.items():
     print(f"{table_name}: {count} records")
 print(f"\nStored locally under: {data_root / 'tables' / 'cdg_sim' / 'fms_vl'}")

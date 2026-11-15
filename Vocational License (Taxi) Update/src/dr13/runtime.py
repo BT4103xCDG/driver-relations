@@ -18,6 +18,7 @@ from cdg_common.storage import LocalTableStore, TableStore
 
 SINGAPORE = ZoneInfo('Asia/Singapore')
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
+ACTIVITY = Path(__file__).resolve().parents[2]      # the DR-13 folder: config.yml sits here, wherever it is deployed
 
 
 class SingaporeClock(Clock):
@@ -42,7 +43,7 @@ def _simulation_date(value) -> date:
 
 
 def resolve_data_root(project_root: Path = PROJECT_ROOT, config: Config | None = None) -> Path:
-    config = config or Config.load(extra_dirs=[project_root/'Vocational License (Taxi) Update'/'config.yml'])
+    config = config or Config.load(extra_dirs=[ACTIVITY/'config.yml'])
     specific=os.environ.get('DR13_FMS_DATA_ROOT')
     if specific:
         return Path(specific).expanduser().resolve()
@@ -52,7 +53,7 @@ def resolve_data_root(project_root: Path = PROJECT_ROOT, config: Config | None =
         return Path(remote['local_fms_root']).expanduser().resolve()
     # A verified return from cloud storage keeps its restored local data root.
     import json
-    local_settings=project_root/'work'/'local_storage.json'
+    local_settings=ACTIVITY/'work'/'local_storage.json'
     if local_settings.exists():
         saved=json.loads(local_settings.read_text())
         if saved.get('verified'):
@@ -64,7 +65,7 @@ def resolve_data_root(project_root: Path = PROJECT_ROOT, config: Config | None =
     if on_databricks():
         return Path(config.get('databricks.local_data_dir','/tmp/cdg_dr13')).expanduser().resolve()
     path=Path(config.get('storage.local_data_dir','work/simulated_fms')).expanduser()
-    return (path if path.is_absolute() else project_root/path).resolve()
+    return (path if path.is_absolute() else ACTIVITY/path).resolve()      # relative to the DR-13 folder
 
 
 def local_table_store(root: Path) -> TableStore:
@@ -95,7 +96,7 @@ class Runtime:
 
 
 def build_runtime(project_root: Path = PROJECT_ROOT, *, run_date=None, config: Config | None = None) -> Runtime:
-    config = config or Config.load(extra_dirs=[project_root/'Vocational License (Taxi) Update'/'config.yml'])
+    config = config or Config.load(extra_dirs=[ACTIVITY/'config.yml'])
     selected = run_date if run_date is not None else os.environ.get('CDG_RUN_DATE') or config.get('dr13.run_date')
     clock = (SimClock(datetime.combine(_simulation_date(selected),time(8),tzinfo=SINGAPORE))
              if selected is not None else SingaporeClock())

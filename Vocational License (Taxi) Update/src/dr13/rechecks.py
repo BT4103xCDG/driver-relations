@@ -34,7 +34,7 @@ def pending_rechecks(database: Path) -> pd.DataFrame:
     checks = read_rechecks(database)
     if not checks.empty:
         latest_checks = checks.drop_duplicates('claim_event_id', keep='last')
-        resolved = latest_checks.loc[latest_checks['outcome'].isin(['READY_FOR_OFFICER_REVIEW', 'AGE_LIMIT_EXIT', 'NOT_ELIGIBLE_RENEWAL', 'VL_INVALID', 'DL_INVALID'])]
+        resolved = latest_checks.loc[latest_checks['outcome'].isin(['READY_FOR_OFFICER_REVIEW', 'EXPIRED_NOT_RENEWED', 'AGE_LIMIT_EXIT', 'NOT_ELIGIBLE_RENEWAL', 'VL_INVALID', 'DL_INVALID'])]
         claims = claims.loc[~claims['event_id'].isin(resolved['claim_event_id'])]
     return claims
 

@@ -56,15 +56,28 @@ def evaluate_vl(driver: dict, response: ParsedResponse | None, run_date: date,
     def result(outcome, reason, action):
         return Evaluation(outcome, reason, action, tuple(flags), current_age, expiry_age)
 
+    # As-Is: a driver whose licence has expired must not drive, and the vehicle is returned urgently (P7).
+    # This comes before every other result. Only a renewal found on OneMotoring (a valid TDVL with a later
+    # expiry than FMS) keeps the driver on the renewal route, so a driver whose FMS record is merely
+    # out of date is sent to officer review instead of losing the car.
+    renewed = expiry is not None and any(licence.status.casefold() == "valid" and licence.expiry_date is not None
+                                         and licence.expiry_date > expiry for licence in tdvl)
+    if expiry is not None and expiry < run_date and not renewed:
+        flags.append("EXPIRED_NOT_RENEWED")
+        return result("EXPIRED_NOT_RENEWED",
+                      f"TDVL expired on {expiry:%d %b %Y} and OneMotoring shows no renewal. The driver must not drive.",
+                      "Urgent: tell the driver to stop driving and arrange the vehicle return today.")
+    # An invalid licence means the vehicle comes back immediately, so it outranks an age exit,
+    # whose return is only due on the last driving day.
+    if "VL_INVALID" in flags:
+        return result("VL_INVALID", "Portal reports the TDVL as expired, suspended or revoked.",
+                      "Escalate to officer for immediate review.")
     if "AGE_LIMIT_EXIT" in flags:
         return result("AGE_LIMIT_EXIT", f"Driver is {exit_age} or older today or at the FMS expiry date.",
                       "Suppress renewal reminders; officer to review last driving day and exit arrangements.")
     if "NOT_ELIGIBLE_RENEWAL" in flags:
         return result("NOT_ELIGIBLE_RENEWAL", "Portal explicitly states the driver is not eligible for renewal.",
                       "Suppress renewal reminders; refer to officer for review.")
-    if "VL_INVALID" in flags:
-        return result("VL_INVALID", "Portal reports the TDVL as expired, suspended or revoked.",
-                      "Escalate to officer for immediate review.")
     if not dob_valid or expiry_age is None:
         return result("MANUAL_REVIEW", "DOB or FMS expiry is missing or inconsistent; age cannot be checked.",
                       "Correct the FMS inputs before a renewal decision.")

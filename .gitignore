@@ -8,5 +8,8 @@ llm_usage.json
 **/misc/
 **/Data/
 PHC Insurance Update/src/cdg_common/
+Vocational License (Taxi) Update/src/cdg_common/
+# DR-13 local data, including Real Drivers' NRICs and dates of birth
+Vocational License (Taxi) Update/work/
 # Live OneMotoring results hold real licence data
 **/onemotoring_live/

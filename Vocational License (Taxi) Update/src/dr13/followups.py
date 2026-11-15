@@ -39,11 +39,14 @@ def plan_followups(worklist: pd.DataFrame, combined: pd.DataFrame, run_date: dat
             if name not in ACTIONS:
                 continue
             due = expiry - timedelta(days=int(step['offset_days']))
+            if name == 'RECOVERY':                      # same date as the P7 vehicle return (weekend / PH rule)
+                from .vehicle_returns import exit_deadline
+                due = exit_deadline(expiry, config)
             timing = 'Due today' if due == run_date else 'Upcoming' if due > run_date else 'Date passed — completion unknown'
             if name == 'CONTACT_RELIEF_NOK':
                 note = 'Relief/NOK relationships and contact details are not provided; officer must identify the contact.'
             elif name == 'RECOVERY':
-                note = 'Officer review only; no automatic repossession, resignation or vehicle-return date is determined.'
+                note = 'Exit deadline: record the vehicle return or handover in Outstanding cases.'
             else:
                 mobile = driver.get('MOBILE1_N')
                 note = ('Confirm contact details before calling.' if mobile is None or pd.isna(mobile) or not str(mobile).strip()
