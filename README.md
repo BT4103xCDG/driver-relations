@@ -19,7 +19,7 @@ Run every command from the repository root.
 
 ### Install
 
-Use Python 3.10 to 3.12. DR-10's simulation needs an OCR library version that is not available on 3.13.
+Use Python 3.10 to 3.12.
 
 ```bash
 python3.12 -m venv .venv

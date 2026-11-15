@@ -8,7 +8,7 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q openpyxl rapidfuzz pdfplumber pypdf "opencv-python==4.10.0.84" rapidocr-onnxruntime
+# MAGIC %pip install -q openpyxl rapidfuzz pdfplumber pypdf "opencv-python==4.10.0.84" "rapidocr-onnxruntime==1.2.3"
 
 # COMMAND ----------
 

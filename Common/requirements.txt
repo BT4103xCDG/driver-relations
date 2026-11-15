@@ -9,7 +9,7 @@ pdfplumber>=0.11
 pypdf>=4.0
 reportlab>=4.0
 opencv-python==4.10.0.84         # pinned: newer wheels abort at import on Databricks (OpenSSL FIPS self-test failure)
-rapidocr-onnxruntime>=1.2.3        # OCR engine: pure pip install (Tesseract cannot be apt-installed on serverless)
+rapidocr-onnxruntime==1.2.3        # OCR engine: pure pip install (Tesseract cannot be apt-installed on serverless). Pinned: 1.4.x reads the Income.png plate differently and fails its tests
 msoffcrypto-tool>=5.0            # DR-13: read the password-protected drivers.xlsx
 beautifulsoup4                   # DR-13: parse the OneMotoring result page
 mlflow                           # experiment tracking (preinstalled on Databricks)

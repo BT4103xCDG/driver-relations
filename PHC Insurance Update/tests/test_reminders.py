@@ -265,3 +265,31 @@ def test_tokens_are_unique_per_case(ctx):
         service.send_reminder(draft["draft_id"])
     parsed = [tokens.parse_token(m.subject)[0] for m in ctx.mailbox.outbox()]
     assert len(parsed) == len(set(parsed)) == 6
+
+
+def test_a_reminder_that_cannot_be_sent_never_stops_the_daily_run(ctx):
+    from dr10 import pipeline
+    plates = [make_plate(n) for n in (40, 41, 42)]
+    load_vehicles(ctx, [dict(veh=p, expiry="2026-11-20", email=e) for p, e in zip(plates, ("a@example.com", "broken@example.com", "c@example.com"))])
+    ctx.clock.set_date(date(2026, 11, 1))
+    ReviewService(ctx, "officer.test").set_automatic_reminders(True)
+    real = ctx.mailbox.send
+
+    def flaky(message):
+        if "broken@example.com" in message.to_addrs:
+            raise ConnectionError("SMTP 451: temporary failure")
+        return real(message)
+
+    ctx.mailbox.send = flaky
+    out = pipeline.run_daily(ctx)                                        # must not raise
+    assert "4_reporting" in out and out["2_reminders"]["auto_sent"] == 2 and out["2_reminders"]["auto_failed"] == 1
+    assert sorted(a for m in ctx.mailbox.outbox() for a in m.to_addrs) == ["a@example.com", "c@example.com"]   # the one after the failure too
+    pending = ReviewService(ctx, "officer.test").reminder_drafts()
+    assert [d["email_to"] for d in pending] == ["broken@example.com"]    # kept, so it is tried again
+    events = ctx.store.require("ops.case_events")
+    failed = events[events.event_type == "REMINDER_SEND_FAILED"]
+    assert len(failed) == 1 and "SMTP 451" in failed.reason.iloc[0]
+
+    ctx.mailbox.send = real                                              # the mail server is back: the next run delivers it
+    ctx.clock.set_date(date(2026, 11, 2))
+    assert pipeline.run_daily(ctx)["2_reminders"]["auto_sent"] == 1 and sent_to(ctx, "broken@example.com")
