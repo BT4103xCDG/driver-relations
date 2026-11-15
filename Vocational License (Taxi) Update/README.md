@@ -16,7 +16,7 @@ Each stage is a tab in the app. The officer's own work comes first, then the che
 | **FMS** | Lists drivers by entity (Comfort, CityCab, Real Drivers) whose expiry falls in the sidebar period (7, 14 or 60 days), warns about drivers with no expiry in FMS, and looks up a driver's FMS record and approved changes. Drivers whose licence has already expired stay on the list while their case is open, as `EXPIRED_NOT_RENEWED` |
 | **OneMotoring** | Shows the simulated OneMotoring responses and, per driver, the app's reading and the simulated portal page. For Real Drivers it can also run the [live OneMotoring check](#live-onemotoring-check) |
 | **Traffic Police** | Shows the simulated driving licence responses and, per driver, the app's reading and the simulated portal page |
-| **Insights** | Shows dashboard charts over the saved case history. The saved cases themselves are under **Data behind these charts** at the bottom |
+| **Insights** | Shows dashboard charts over the saved case history, in the same look and expiry periods as DR-10's dashboard (`cdg_common.ui`, `cdg_common.buckets`). The saved cases themselves are under **Data behind these charts** at the bottom |
 
 The portal tabs show only what each portal says. The app's own decisions (the outcomes below, combining OneMotoring, Traffic Police and age) are calculated and saved on every run, and shown where officers act on them: **Officer review** and **Outstanding cases**.
 
@@ -32,19 +32,24 @@ On every run, without an officer:
 
 The sending step is one function, `run_automatic_steps` in [activity_steps.py](src/dr13/activity_steps.py), so a scheduled job (for example a weekly Databricks job, as in the To-Be process) could call it later. No scheduled job is built: the app runs these steps when it is opened.
 
-Evaluation outcomes:
+Results, as officers see them (the code is what is saved; [labels.py](src/dr13/labels.py) holds the wording):
 
-| Outcome | Meaning |
-|---|---|
-| `EXPIRED_NOT_RENEWED` | The FMS expiry has passed and OneMotoring shows no renewal. The driver must not drive: the next action is to stop driving and arrange the vehicle return today. This comes before every other outcome |
-| `POSSIBLE_RENEWAL` | The portal shows a valid licence with a later expiry than FMS. It still needs the driving licence check and officer approval |
-| `PENDING_RENEWAL` | The portal shows the same expiry as FMS, so the driver stays on the renewal worklist |
-| `NOT_ELIGIBLE_RENEWAL` | The portal says the driver is not eligible. Reminders stop and an officer reviews the case |
-| `VL_INVALID` | The licence is expired, suspended or revoked, so the case is escalated to an officer |
-| `AGE_LIMIT_EXIT` | The driver is 75 or older, today or at expiry. Reminders stop and an officer reviews the exit arrangements |
-| `MANUAL_REVIEW` | The inputs or the portal response cannot be relied on |
+| On screen | Code | Meaning |
+|---|---|---|
+| Renewed: ready to approve | `READY_FOR_OFFICER_REVIEW` | OneMotoring shows a later expiry than FMS and the driving licence is valid. Goes to **Officer review** |
+| Not renewed yet | `PENDING_RENEWAL` | OneMotoring shows the same expiry as FMS. The driver stays on the reminder and call schedule |
+| Licence expired: return vehicle | `EXPIRED_NOT_RENEWED` | The FMS expiry has passed and OneMotoring shows no renewal. The driver must stop driving and the vehicle comes back today. This comes before every other result |
+| Driving licence invalid | `DL_INVALID` | Traffic Police reports the driving licence as suspended, revoked, disqualified or expired. The vehicle comes back immediately |
+| TDVL expired, suspended or revoked | `VL_INVALID` | OneMotoring reports the vocational licence as not valid. The vehicle comes back immediately |
+| Not eligible to renew | `NOT_ELIGIBLE_RENEWAL` | OneMotoring says the driver cannot renew. Reminders stop and the case heads for the exit deadline |
+| Age exit (75) | `AGE_LIMIT_EXIT` | The driver is 75 or older, today or at expiry (a legal limit in Singapore). No renewal SMS; the vehicle comes back by the last driving day |
+| Manual review | `MANUAL_REVIEW` | The FMS inputs (for example a missing date of birth) or the OneMotoring response cannot be relied on |
+| Manual review: driving licence | `DL_MANUAL_REVIEW` | The Traffic Police response is missing or unclear: for example no record found, or a valid status with a missing or past expiry |
+| Rejected by officer | `OFFICER_REJECTED` | An officer rejected the proposed expiry change. FMS is unchanged and the case stays open |
 
-Drivers aged 65 or over at expiry also get a `MEDICAL_REQUIRED` flag. An evaluation never changes FMS. Only an officer approval does. Screens show these codes as plain labels, for example *Not renewed yet* or *Renewed: ready to approve* ([labels.py](src/dr13/labels.py)).
+On the OneMotoring tab alone, a renewal seen before the driving licence check shows as *Renewal found* (`POSSIBLE_RENEWAL`).
+
+Drivers aged 65 or over at expiry also get a *Medical review* flag (`MEDICAL_REQUIRED`): a prompt for the officer, not proof that a medical is overdue. A result never changes FMS. Only an officer approval does.
 
 ### Vehicle returns
 
@@ -101,7 +106,7 @@ Name,NRIC,Date of Birth
 TAN AH KOW,S1234567D,20/05/1970
 ```
 
-**2. Build the simulated FMS.** Setup adds the drivers as the `Real Drivers` entity and fills in every other FMS field: each is an active hirer on daily rental with a valid TDVL and a placeholder mobile number. Their licence expiries are spread one per day starting 3 days after the run date (`CDG_RUN_DATE`, or today). So the first five always fall in the "Next 7 days" view and up to 28 in "Next 30 days".
+**2. Build the simulated FMS.** Setup adds the drivers as the `Real Drivers` entity and fills in every other FMS field: each is an active hirer on daily rental with a valid TDVL and a placeholder mobile number. Their licence expiries are spread one per day starting 3 days after the run date (`CDG_RUN_DATE`, or today). So the first five always fall in the "Next 7 days" view, and up to 58 in "Next 60 days".
 
 ```bash
 .venv/bin/python "Vocational License (Taxi) Update/Setup Simulated FMS.py"
@@ -124,11 +129,11 @@ Pressing **Open OneMotoring and check N Real Driver(s)** opens the real [OneMoto
 3. submits and saves the portal's answer,
 4. presses Reset and moves to the next driver.
 
-Results appear in the panel with the same columns as the simulated table. **Stop** ends the run after the current driver, and so does closing the browser window. Nothing is written to FMS, and the evaluation and officer review further down still use the simulated responses.
+Results appear in the panel with the same columns as the simulated table. **Stop** ends the run after the current driver, and so does closing the browser window. Nothing is written to FMS, and the app's decisions (Officer review, Outstanding cases) still use the simulated responses. The live results are shown in this panel only.
 
 Results are saved in `work/simulated_fms/onemotoring_live/` in this folder, which is git-ignored because it holds real licence data. Confirm with CDG that this use of the site is approved before running it with real drivers.
 
-### Settings
+## Settings
 
 Business settings are in [config.yml](config.yml):
 
@@ -153,14 +158,34 @@ Environment variables:
 
 ## On Databricks
 
-The app is deployed from this folder with [app.yaml](app.yaml), as DR-10 is from its own folder. Before each deploy, run [scripts/vendor_common.sh](scripts/vendor_common.sh): only this folder is uploaded, so it copies the shared `Common/cdg_common` into `src/` (git-ignored; locally the app and tests use `Common/` directly). It has been tested against a stand-in warehouse, but not yet on Databricks. See the [repository README](../README.md#deploying-from-this-repository) for the steps.
+The app is deployed from this folder with [app.yaml](app.yaml), as DR-10 is from its own folder. Before each deploy, run [scripts/vendor_common.sh](scripts/vendor_common.sh): only this folder is uploaded, so it copies the shared `Common/cdg_common` into `src/` (git-ignored; locally the app and tests use `Common/` directly). It has been deployed and run on Databricks Apps (app `dr13-review-dev`): it seeded itself on first start and restored from the Delta tables after a redeploy. The one-time setup (schema, warehouse resource, permissions) is in the [repository README](../README.md#deploying-from-this-repository).
+
+To deploy a new version, from the repository root, with the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/) signed in (`-p <profile>` if it is not your default):
+
+```bash
+# 1. Copy the shared code into this folder
+"Vocational License (Taxi) Update/scripts/vendor_common.sh"
+
+# 2. Make a clean copy to upload: never Data/ (real NRICs) or work/ (local data, including Real Drivers)
+rsync -a --exclude Data --exclude work --exclude tests --exclude __pycache__ \
+  "Vocational License (Taxi) Update/" /tmp/dr13_upload/
+
+# 3. Upload it and deploy
+databricks workspace import-dir /tmp/dr13_upload "/Workspace/Users/<you>/dr13_app" --overwrite
+databricks apps deploy dr13-review-dev --source-code-path "/Workspace/Users/<you>/dr13_app"
+
+# 4. Stop the app when you are done (it keeps running, and using compute, until stopped)
+databricks apps stop dr13-review-dev
+```
+
+Starting a stopped app redeploys its last version first, so a new deploy may have to wait a few minutes for that to finish. Without the Real Drivers file, the deployed app has only Comfort and CityCab, and the live OneMotoring check is hidden there.
 
 Its data is kept in Delta tables in `<catalog>.dr13`, written through a SQL warehouse, as DR-10's review app does. Unlike DR-10, the warehouse is never in an officer's wait. Earlier tests showed 1 to 3 seconds per warehouse statement, which was too slow for every click.
 
-- **While running:** the app reads and writes its local disk, as it does on a laptop. A background thread copies each changed table to its own Delta table every few seconds. The header shows when it last saved.
+- **While running:** the app reads and writes its local disk, as it does on a laptop. A background thread copies each changed table to its own Delta table every few seconds. Saving problems are written to the app log (Compute > Apps > the app > Logs), not shown to officers.
 - **First start:** if the schema has no saved data, the app seeds the simulated FMS itself, so the setup script is not needed.
 - **After a restart:** it rebuilds its local files from the Delta tables before showing any data. If that fails, the app stops rather than seeding over saved data.
-- **Only one instance may write.** If a second instance starts, for example during a redeploy, the older one stops saving and says so.
+- **Only one instance may write.** If a second instance starts, for example during a redeploy, the older one stops saving and records this in the app log.
 
 | Local data | Delta table |
 |---|---|
@@ -172,6 +197,19 @@ Its data is kept in Delta tables in `<catalog>.dr13`, written through a SQL ware
 Each table is replaced in one statement, and `_mirror_manifest` is written last. A restore reads every table at the version the manifest names, so a save cut off halfway is never restored as a mix of two states. Each save rewrites a changed table in full. That is fine for the demo data but grows with the case history.
 
 The tables can be queried like any other Delta table, but treat them as read-only. The app overwrites them on its next save.
+
+## Not built yet (PoC scope)
+
+Compared with the To-Be process, these steps are not in the app. Most need systems or data that were not provided:
+
+- **A weekly scheduled run.** The checks and the first SMS run when the app is opened; `run_automatic_steps` is ready for a scheduled Databricks job.
+- **Screenshots and OCR.** The app reads the (simulated) portals directly, instead of an officer uploading OneMotoring and Traffic Police screenshots for the agent to read. This is a design choice for the PoC.
+- **Automatic FMS update.** An officer approves every FMS change; the agent does not update FMS on its own. Only the expiry, update status and update time are written (3 of the 23 FMS fields), and no screenshots are attached or kept for 3 years.
+- **Messages:** individual follow-up SMS after the first one, and reading drivers' SMS replies.
+- **Calls:** no Genesys or Webex integration; relief-driver and next-of-kin contact details are not in the data; call remarks stay in the app instead of being written to FMS.
+- **After the deadline:** the relief-driver path (drives until 23:30, resigns, deposit refunded next working day), the "vehicle not returned" escalation (next of kin, GPS, towing), and closing the account or resigning the driver.
+- **Checking age before the portals.** The age limit is applied, but together with the portal checks rather than before them.
+- **Portal down:** a driver who cannot be checked is flagged for manual review; there is no email-to-LTA fallback.
 
 ## Code and documents
 
