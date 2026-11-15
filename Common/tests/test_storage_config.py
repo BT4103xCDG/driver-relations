@@ -2,7 +2,32 @@ import pandas as pd
 import pytest
 
 from cdg_common.config import Config
-from cdg_common.storage import LocalTableStore, TableStore
+from cdg_common.storage import LocalTableStore, StoreBusy, TableStore
+
+
+def test_a_write_that_fails_halfway_leaves_the_old_table_whole(store, monkeypatch):
+    store.write("ops.x", pd.DataFrame({"k": [1, 2]}))
+
+    def crash(self, path, **kwargs):
+        open(path, "wb").write(b"half a parquet file")
+        raise OSError("disk full")
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", crash)
+    with pytest.raises(OSError):
+        store.write("ops.x", pd.DataFrame({"k": [9]}))
+    monkeypatch.undo()
+    assert store.require("ops.x")["k"].tolist() == [1, 2]
+    assert [p.name for p in store._path("ops.x").parent.iterdir()] == ["x.parquet"]       # no temporary file left behind
+
+
+def test_the_write_lock_keeps_a_second_writer_out_until_it_is_released(store):
+    with store.lock("ops.x"):
+        with pytest.raises(StoreBusy):
+            with store.lock("ops.x", timeout=0.2):
+                pass
+        with store.lock("ops.y", timeout=0.2):                                              # one lock per table
+            pass
+    with store.lock("ops.x", timeout=0.2):
+        pass
 
 
 def test_roundtrip_append_upsert(store):

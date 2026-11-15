@@ -104,7 +104,7 @@ INS-8 → INS-9 ⇄ INS-10 (app approval drives the FMS write) → INS-11
 | # | Rule |
 |---|---|
 | I1 | The report is PHC-only by definition. The current report has **no `BIZ_PA` column** (dropped in the *PHC Insurance* sheet); an optional `BIZ_PA` scope filter in config applies if the column returns. |
-| I2 | Reminders at about 1 month, 3 weeks and 2 weeks before `INS_EXPIRY` (config). |
+| I2 | Reminders at D-30, D-14 and D-7 before `INS_EXPIRY` (config). |
 | I3 | Verify **policy holder, insurer, cert/policy no., vehicle reg, insurance period (start/end)**, and private-hire use. |
 | I4 | Cross-check against FMS (vehicle, current expiry) and the **onboarding file** (holder). |
 | I5 | The document is assumed genuine once the driver acknowledges it; doubtful cases are verified with the driver. |

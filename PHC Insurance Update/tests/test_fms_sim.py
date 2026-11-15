@@ -60,10 +60,10 @@ def test_vehicles_for_email_is_case_insensitive(ctx, small_fleet):
 
 def test_mock_records_are_loaded_once_and_reload_only_on_reset(ctx):
     first = load_mock_fms(ctx)
-    assert first["loaded"] and first["vehicles"] == 308 and first["policies"] == 297
+    assert first["loaded"] and first["vehicles"] == 311 and first["policies"] == 300
     assert load_mock_fms(ctx)["loaded"] is False                             # the database already holds records
     ctx.fms.load_fleet(*[ctx.fms.table(t).head(2) for t in ("drivers", "vehicles", "insurance_policies")])
-    assert load_mock_fms(ctx)["loaded"] is False and load_mock_fms(ctx, reset=True)["loaded"] and len(ctx.fms.table("vehicles")) == 308
+    assert load_mock_fms(ctx)["loaded"] is False and load_mock_fms(ctx, reset=True)["loaded"] and len(ctx.fms.table("vehicles")) == 311
 
 
 def test_mock_records_quality(ctx, small_fleet):

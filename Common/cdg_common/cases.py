@@ -3,6 +3,10 @@
 A CaseBook loads the cases + events tables, applies validated transitions in memory and flushes both back
 to the store. Every operation is idempotent: re-running a job on the same day creates no duplicate cases
 or events (events carry an optional idempotency key).
+
+Several processes share the tables (the daily job, every officer's app session, DR-10 and DR-13). A flush therefore writes only
+the cases this book changed, over a fresh read taken under the table's write lock, and refuses with ConcurrentCaseUpdate when
+another process changed one of those cases since this book loaded it: a clash is reported instead of silently losing a change.
 """
 from __future__ import annotations
 
@@ -27,10 +31,26 @@ EVENT_COLUMNS = [
     "reason", "payload", "idem_key", "approval_id",
 ]
 _JSON_FIELDS = {"exception_codes", "attrs"}
+_VERSION_FIELDS = ("status", "updated_at", "attrs", "next_action", "next_action_date", "assigned_officer", "exception_codes")
 
 
 class IllegalTransition(Exception):
     pass
+
+
+class ConcurrentCaseUpdate(RuntimeError):
+    """Another process changed these cases after this book loaded them. Nothing was written: reload and try again."""
+
+    def __init__(self, case_ids: list[str]):
+        super().__init__(f"changed by someone else since it was opened, nothing was saved; reload and try again: {', '.join(case_ids)}")
+        self.case_ids = case_ids
+
+
+def _version(row: dict[str, Any]) -> tuple[str, ...]:
+    """What a case looked like, compared as text so that a value reads back the same from parquet, Delta or a SQL warehouse."""
+    def text(value: Any) -> str:
+        return "" if value is None or (not isinstance(value, (str, bytes)) and pd.isna(value)) else str(value)
+    return tuple(text(row.get(f)) for f in _VERSION_FIELDS)
 
 
 @dataclass
@@ -75,6 +95,8 @@ class CaseBook:
             for row in mine[mine["event_type"] == "APPROVED"].to_dict("records"):
                 self._approvals[row["approval_id"]] = row
         self._new_events: list[dict[str, Any]] = []
+        self._loaded = {case_id: _version(row) for case_id, row in self._cases.items()}     # each case as this book first saw it
+        self._dirty: set[str] = set()                                                       # cases changed here and not yet flushed
 
     # ---- reads ---------------------------------------------------------------------------------------
     def get(self, case_id: str) -> dict[str, Any] | None:
@@ -185,6 +207,7 @@ class CaseBook:
                 attrs[key] = value
         row["attrs"] = _dump(attrs)
         row["updated_at"] = self.clock.now_iso()
+        self._dirty.add(case_id)
 
     def _event(self, case_id: str, actor: str, event_type: str, from_status: str | None, to_status: str | None,
                reason: str, payload: dict[str, Any], idem_key: str | None, approval_id: str | None = None,
@@ -200,14 +223,36 @@ class CaseBook:
             self._idem.add(idem_key)
 
     def flush(self) -> None:
-        mine = pd.DataFrame(list(self._cases.values()), columns=CASE_COLUMNS)
-        combined = pd.concat([self._other_cases, mine], ignore_index=True) if len(self._other_cases) else mine
-        self.store.write(CASES_TABLE, combined)
-        if self._new_events:
-            self.store.append(EVENTS_TABLE, pd.DataFrame(self._new_events, columns=EVENT_COLUMNS))
-            self._events_existing += len(self._new_events)
-            self._new_events = []
-        self._other_cases = combined[combined["workflow"] != self.workflow]
+        """Save the changed cases and the new events. Raises ConcurrentCaseUpdate, writing nothing, if another process changed one of
+        the changed cases since this book loaded it; every other row stays as the other processes left it."""
+        with self.store.lock(CASES_TABLE):
+            self.store.invalidate()
+            fresh = self.store.read(CASES_TABLE)
+            rows = fresh.to_dict("records") if fresh is not None and not fresh.empty else []
+            position = {row["case_id"]: i for i, row in enumerate(rows)}
+            stale = sorted(c for c in self._dirty if c in position and _version(rows[position[c]]) != self._loaded.get(c))
+            if stale:
+                raise ConcurrentCaseUpdate(stale)
+            if self._dirty or fresh is None:
+                for case_id in (c for c in self._cases if c in self._dirty):          # in place, so the table keeps its order
+                    if case_id in position:
+                        rows[position[case_id]] = self._cases[case_id]
+                    else:
+                        rows.append(self._cases[case_id])
+                combined = pd.DataFrame(rows, columns=CASE_COLUMNS)
+                self.store.write(CASES_TABLE, combined)
+                self._other_cases = combined[combined["workflow"] != self.workflow]
+            if self._new_events:
+                existing = self.store.read(EVENTS_TABLE)
+                first = (len(existing) if existing is not None else 0) + 1                # numbered after what is stored now, not at load
+                for i, event in enumerate(self._new_events):
+                    event["event_id"] = f"E{first + i:09d}"
+                self.store.append(EVENTS_TABLE, pd.DataFrame(self._new_events, columns=EVENT_COLUMNS))
+                self._events_existing = first - 1 + len(self._new_events)
+                self._new_events = []
+            for case_id in self._dirty:
+                self._loaded[case_id] = _version(self._cases[case_id])
+            self._dirty.clear()
 
     def __enter__(self) -> "CaseBook":
         return self

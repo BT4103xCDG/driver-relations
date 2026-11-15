@@ -17,7 +17,7 @@ class Extraction:
     ocr_conf: float = 0.0
     engine: str = ""
     markdown_uri: str | None = None
-    flags: list[str] = field(default_factory=list)               # UNREADABLE, ENCRYPTED_DOC, EXTRACTION_FAILED
+    flags: list[str] = field(default_factory=list)               # UNREADABLE, ENCRYPTED_DOC, EXTRACTION_FAILED, PLATE_UNCLEAR
     note: str | None = None                                      # why EXTRACTION_FAILED: what the LLM endpoint said
 
     def value(self, name: str) -> Any:

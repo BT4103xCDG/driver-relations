@@ -2,7 +2,7 @@
 # MAGIC %md
 # MAGIC # 02 · DR-10 daily ingestion
 # MAGIC 1. **Query the FMS API**: a JSON list of vehicles whose insurance is expiring, overdue or missing.
-# MAGIC 2. Open or refresh one case per vehicle; email reminders (30 / 21 / 14 days, overdue weekly); no email, overdue, or 7 days left without a document -> officer CALL list.
+# MAGIC 2. Open or refresh one case per vehicle; create reminder drafts (30 / 14 / 7 days, overdue weekly) for officer review; no email, overdue, or 7 days left without a document -> officer CALL list.
 # MAGIC 3. **Check the pending cases**: read new driver emails -> OCR -> markdown file -> LLM fields -> the 5 checks -> route; rejected drivers are emailed.
 # MAGIC 4. Refresh the dashboard tables. LLM: the Databricks Foundation Model (no key needed on a cluster).
 

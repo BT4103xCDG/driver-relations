@@ -34,7 +34,11 @@ from .officers import work_queue
 from .state import ScenarioState
 
 
-def new_scenario(build: Callable[[], Context], start: str | date, seed: int = 7, test_pack: bool = False) -> Context:
+def new_scenario(build: Callable[[], Context], start: str | date, seed: int = 7, test_pack: bool = False,
+                 auto_reminders: bool = True) -> Context:
+    """auto_reminders: switch on automatic sending (the Reminders tab toggle), so simulated drivers receive their reminders;
+    with it off, reminders stay drafts until someone sends them from the app."""
+    from dr10.ingestion.reminders import set_automatic_reminders
     from dr10.synthesise_mock_data.main import load_mock_fms, load_test_documents, seed_cases
     pipeline.clear(build())
     ctx = build()
@@ -42,6 +46,7 @@ def new_scenario(build: Callable[[], Context], start: str | date, seed: int = 7,
     load_mock_fms(ctx, reset=True)
     if test_pack:
         load_test_documents(ctx)
+    set_automatic_reminders(ctx, auto_reminders, "sim")
     seed_cases(ctx)
     state = ScenarioState(ctx.root, ctx.config.get("sim.folder", "sim"))
     state.data["seed"], state.data["last_day"] = seed, (parse_any(start) - timedelta(days=1)).isoformat()

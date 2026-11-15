@@ -37,6 +37,10 @@ def route_pending(ctx: Context) -> dict[str, int]:
     pending = silver[~silver["doc_key"].isin(set(done["doc_key"]))].merge(
         bronze[["doc_key", "matched_case_id", "file_uri", "received_ts"]], on="doc_key", how="left").sort_values("received_ts")
     book = ctx.casebook()
+    policies = None
+    if "R8" in (ctx.config.get("checks.extra", []) or []):
+        records = ctx.fms.export_insurance_records()
+        policies = {str(r.policy_no).upper(): r.VEH_REGN for r in records.itertuples() if isinstance(r.policy_no, str) and r.policy_no}
     routes: list[dict[str, Any]] = []
     checks: list[dict[str, Any]] = []
     counts = {"routed": 0, states.AUTO_VERIFIED: 0, states.NEEDS_REVIEW: 0, states.RESUBMISSION_REQUESTED: 0, "UNMATCHED": 0, "responses": 0}
@@ -52,6 +56,7 @@ def route_pending(ctx: Context) -> dict[str, int]:
         ex = extraction_from_json(doc.extraction_json)
         case = book.get(case_id)
         cc = CaseContext.build(ctx, case)
+        cc.policies = policies
         decision: Decision = decide(ex, cc, ctx.config, ctx.llm)
         for r in decision.results:
             checks.append(dict(doc_key=doc.doc_key, case_id=case_id, rule_id=r.rule_id, name=r.name, status=r.status, severity=r.severity,

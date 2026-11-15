@@ -22,7 +22,7 @@ has its own list in `docs/documentation/assumptions_and_limits.md`; this file is
 | S3 | Manual effort: 2 officers x 8 h for 300-500 cases a day (1.9-3.2 officer-minutes per case) | From the brief. |
 | S4 | Officer review 45 s per case, bulk approval 4 s per case | The pipeline's `config.yml`, logged in `ops.run_metrics`. |
 | S5 | A phone call from the call list takes 3 minutes | Ours: the pipeline does not time calls. Calls dominate the remaining officer time, so this number matters. |
-| S6 | The mock fleet (308 vehicles, the pipeline's CSVs) is representative | It has many overdue and email-less vehicles, which push 55% of cases onto the call list. |
+| S6 | The mock fleet (311 vehicles, the pipeline's CSVs) is representative | It has many overdue and email-less vehicles, which push about 55% of cases onto the call list. |
 | S7 | Every reply reaches the mailbox and nothing bounces | No delivery failures are simulated. |
 
 ## Limitations

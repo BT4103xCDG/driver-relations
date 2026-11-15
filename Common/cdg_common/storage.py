@@ -6,12 +6,25 @@ ever sees pandas DataFrames, so the same code runs in unit tests and on a cluste
 from __future__ import annotations
 
 import os
+import tempfile
+import time
 
 from abc import ABC, abstractmethod
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 import pandas as pd
+
+try:
+    import fcntl
+except ImportError:                                           # Windows
+    fcntl = None
+    import msvcrt
+
+
+class StoreBusy(RuntimeError):
+    """Another process held the table's write lock for longer than the timeout. Nothing was written: try again."""
 
 
 class TableStore(ABC):
@@ -49,6 +62,14 @@ class TableStore(ABC):
             raise KeyError(f"table not found: {name}")
         return df
 
+    def lock(self, name: str, timeout: float = 30.0):
+        """Hold the write lock of a table while reading, changing and writing it back (a read-modify-write). Stores without a lock of their
+        own return a no-op; Delta still makes each single write atomic there."""
+        return nullcontext()
+
+    def invalidate(self) -> None:
+        """Forget cached reads, so the next read sees what other processes wrote. A no-op for stores that do not cache."""
+
 
 class LocalTableStore(TableStore):
     """Parquet files under <root>/tables/<schema>/<table>.parquet."""
@@ -68,13 +89,49 @@ class LocalTableStore(TableStore):
         return pd.read_parquet(path) if path.exists() else default
 
     def write(self, name: str, df: pd.DataFrame, mode: str = "overwrite") -> None:
+        """Write to a temporary file next to the table, then rename it over the table: a crash mid-write leaves the old table whole."""
         path = self._path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         if mode == "append" and path.exists():
             df = pd.concat([pd.read_parquet(path), df], ignore_index=True)
         elif mode not in ("overwrite", "append"):
             raise ValueError(f"unsupported mode {mode}")
-        df.reset_index(drop=True).to_parquet(path, index=False)
+        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".tmp")
+        os.close(handle)
+        try:
+            df.reset_index(drop=True).to_parquet(temporary, index=False)
+            os.replace(temporary, path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+    @contextmanager
+    def lock(self, name: str, timeout: float = 30.0) -> Iterator[None]:
+        """An OS file lock per table (<root>/tables/.locks/<table>.lock). The OS releases it if the holder dies, so a crash never leaves
+        the table locked. Waits up to `timeout` seconds, then raises StoreBusy."""
+        path = self.root / ".locks" / f"{name}.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a+") as handle:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    if fcntl is not None:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise StoreBusy(f"{name} is being written by another process; nothing was saved, try again") from None
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                else:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 class SparkTableStore(TableStore):
@@ -175,6 +232,9 @@ class WarehouseTableStore(TableStore):
     def _fq(self, name: str) -> str:
         parts = name.split(".")
         return name if len(parts) == 3 else f"{self.catalog}.{parts[0]}{self.schema_suffix}.{parts[1]}"
+
+    def invalidate(self) -> None:
+        self._cache.clear()
 
     def _run(self, sql: str):
         from databricks.sdk.service.sql import StatementState
