@@ -308,7 +308,7 @@ INS-8 → INS-9 ⇄ INS-10 (app approval drives the FMS write) → INS-11
   - **Open or refresh** `dr10.gold_insurance_cases`: one open case per vehicle per policy cycle.
   - **Reminders** at the I2 offsets:
     - Email subject `[DR10-<case_id>] Insurance renewal for <VEH_REGN>`, and/or SMS, according to `channel`.
-    - Overdue cases get an immediate reminder plus an officer call task.
+    - Overdue (and uninsured) cases go straight on the officer call list; they get no reminder email (changed in Nov 2026, #8).
     - Stop once the case is closed.
     - Every send is logged in `case_events`.
 - **Acceptance criteria:**
