@@ -230,7 +230,8 @@ def send_reminder(ctx: Context, officer: str, draft_id: str) -> dict[str, Any]:
 
 
 def send_all_reminders(ctx: Context, officer: str, draft_ids: set[str] | None = None) -> dict[str, Any]:
-    """Send only issue-free drafts whose cases are still eligible."""
+    """Send only issue-free drafts whose cases are still eligible. One reminder that cannot be sent (the mail server refuses it, say)
+    never stops the others: it is listed in `failed`, logged on its case (REMINDER_SEND_FAILED) and stays pending, so it is tried again."""
     book = ctx.casebook()
     drafts = pending_reminder_drafts(book.events_frame())
     if draft_ids is not None:
@@ -249,10 +250,19 @@ def send_all_reminders(ctx: Context, officer: str, draft_ids: set[str] | None = 
             if "no longer eligible" in str(err):
                 result["skipped_ineligible"] += 1
             else:
-                result["failed"].append((draft["draft_id"], str(err)))
+                _send_failed(ctx, officer, draft, str(err), result)
+        except Exception as err:                                             # noqa: BLE001  (a mailbox / connector error: keep going)
+            _send_failed(ctx, officer, draft, f"{type(err).__name__}: {err}", result)
         else:
             result["sent"] += 1
     return result
+
+
+def _send_failed(ctx: Context, officer: str, draft: dict[str, Any], error: str, result: dict[str, Any]) -> None:
+    result["failed"].append((draft["draft_id"], error))
+    book = ctx.casebook()
+    book.record_event(draft["case_id"], "REMINDER_SEND_FAILED", actor=officer, reason=error[:300], payload={"draft_id": draft["draft_id"]})
+    book.flush()
 
 
 def _call_task(ctx: Context, book, case: dict, reason: str) -> bool:
@@ -328,9 +338,7 @@ def run_reminders(ctx: Context) -> dict[str, int]:
             counts["call_tasks"] += int(_call_task(ctx, book, case, reason))
     book.flush()
     ctx.metrics.flush()
-    if automatic_reminders_enabled(ctx):
+    if automatic_reminders_enabled(ctx):                                    # a failed send is reported, never stops the daily run
         result = send_all_reminders(ctx, "system")
-        if result["failed"]:
-            failures = "; ".join(f"{draft_id}: {error}" for draft_id, error in result["failed"])
-            raise RuntimeError(f"Automatic reminder delivery failed: {failures}")
+        counts.update(auto_sent=result["sent"], auto_failed=len(result["failed"]))
     return counts
