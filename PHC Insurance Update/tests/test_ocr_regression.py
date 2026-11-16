@@ -3,9 +3,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PHOTO = Path(__file__).parent / "data" / "phone_photo_1551x2017.jpg"
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 COMMON = str(Path(__file__).resolve().parents[2] / "Common")
+
+pytestmark = pytest.mark.skipif(not PHOTO.exists(), reason="the photo is git-ignored like the test pack (it shows an insurer's logo): get tests/data/ from a teammate")
 
 
 def _run(code: str) -> subprocess.CompletedProcess:
