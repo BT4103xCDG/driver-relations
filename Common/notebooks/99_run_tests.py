@@ -5,7 +5,7 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install -q pytest duckdb streamlit pyyaml openpyxl rapidfuzz pdfplumber pypdf reportlab "opencv-python==4.10.0.84" "rapidocr-onnxruntime==1.2.3"
+# MAGIC %pip install -q "pandas>=2.2" "numpy>=1.26" "pyarrow>=15" pytest duckdb streamlit pyyaml openpyxl rapidfuzz pdfplumber pypdf reportlab "opencv-python==4.10.0.84" "rapidocr-onnxruntime==1.2.3"
 
 # COMMAND ----------
 
