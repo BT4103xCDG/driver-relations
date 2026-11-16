@@ -35,8 +35,8 @@ def mark_day0(ctx: Context) -> dict[str, int]:
         if (ctx.fms.get_assignment(veh) or {}).get("status") != "ASSOCIATED":
             continue                                                       # already removed, or waiting for the driver to log out
         expiry = (ctx.fms.get_policy(veh) or {}).get("INS_EXPIRY")
-        if not expiry or expiry > today:
-            continue
+        if expiry and expiry > today:
+            continue                                                       # still insured (no insurance on record at all is due as well)
         until = cover_note_until(case)
         if until and until >= today:
             if attrs.get("fms_assignment") != HELD or attrs.get("cover_until") != until:
@@ -44,7 +44,8 @@ def mark_day0(ctx: Context) -> dict[str, int]:
                 book.update(cid, fms_assignment=HELD, cover_until=until)
                 counts["held_cover_note"] += 1
         elif attrs.get("fms_assignment") != DUE:
-            book.record_event(cid, "DEASSOCIATION_DUE", reason=f"insurance expired {expiry}" + (f", cover note lapsed {until}" if until else ""))
+            book.record_event(cid, "DEASSOCIATION_DUE", reason=(f"insurance expired {expiry}" if expiry else "no insurance on record")
+                              + (f", cover note lapsed {until}" if until else ""))
             book.update(cid, fms_assignment=DUE)
             counts["due"] += 1
     book.flush()

@@ -4,7 +4,7 @@
     R2  its vehicle number is the case's vehicle
     R3  the insurance is not expired (and has enough cover left)
     R4  it extends the cover FMS already holds
-    R5  the values the LLM returned are really written in the document
+    R5  the AI and the OCR agree: the vehicle and expiry the AI returned are in the OCR text (a value the AI 'repaired' or guessed is flagged)
 
 Optional checks, switched on in config.yml (`checks.extra`); each failure is soft, so it only sends the document to an officer:
     R6  the document gives one expiry date (two different ones suggest an altered document)
@@ -83,7 +83,7 @@ R1 = "Document can be read as an insurance certificate or cover note"
 R2 = "Vehicle number matches the case"
 R3 = "Insurance is not expired"
 R4 = "Extends the current FMS cover"
-R5 = "Extracted values are really written in the document"
+R5 = "The AI's reading matches the OCR text"
 
 
 def r1_readable(f: Facts) -> RuleResult:
@@ -106,7 +106,7 @@ def r2_vehicle(f: Facts) -> RuleResult:
         return _fail("R2", R2, "hard", "MISSING_VEHICLE", "no vehicle number found on the document")
     if plate != f.cc.veh_regn:
         if not f.ex.grounded.get("vehicle_no"):              # the model's reading of garbled OCR, not printed in the text: a person checks, the driver is not rejected
-            return _fail("R2", R2, "soft", "UNVERIFIED_EXTRACTION", f"read as {plate}, which is not found literally in the document text; case is {f.cc.veh_regn}")
+            return _fail("R2", R2, "soft", "UNVERIFIED_EXTRACTION", f"the AI read {plate}, but the OCR text does not show it (check the image); case is {f.cc.veh_regn}")
         return _fail("R2", R2, "hard", "VEHICLE_MISMATCH", f"document shows {plate}, case is {f.cc.veh_regn}")
     return _pass("R2", R2, plate)
 
@@ -116,6 +116,11 @@ def r3_not_expired(f: Facts) -> RuleResult:
         return _fail("R3", R3, "hard", "MISSING_EXPIRY", "no expiry date found on the document")
     if f.latest_end < f.run:
         return _fail("R3", R3, "hard", "EXPIRED", f"expired on {iso(f.latest_end)}")
+    issued = parse_any(f.ex.value("issue"))
+    if f.ex.doc_type == "COVER_LETTER" and issued:                  # a cover note only holds for cover_note_days from its issue date (I7)
+        valid_until = issued + timedelta(days=int(f.cfg.threshold("cover_note_days", 30)))
+        if valid_until < f.run:
+            return _fail("R3", R3, "hard", "EXPIRED", f"cover note issued {iso(issued)} was valid until {iso(valid_until)}")
     left = (f.latest_end - f.run).days
     if f.ex.doc_type != "COVER_LETTER" and left < int(f.cfg.threshold("min_remaining_days", 30)):
         return _fail("R3", R3, "soft", "EXPIRING_SOON", f"only {left} days of cover left")
@@ -134,7 +139,7 @@ def r4_extends(f: Facts) -> RuleResult:
 def r5_grounded(f: Facts) -> RuleResult:
     missing = [k for k in ("vehicle_no", "end") if f.ex.value(k) and not f.ex.grounded.get(k)]
     if missing:
-        return _fail("R5", R5, "soft", "UNVERIFIED_EXTRACTION", f"{', '.join(missing)} not found literally in the document text")
+        return _fail("R5", R5, "soft", "UNVERIFIED_EXTRACTION", f"the AI and the OCR disagree on the {' and the '.join({'vehicle_no': 'vehicle number', 'end': 'expiry date'}[m] for m in missing)} (check the image)")
     return _pass("R5", R5)
 
 

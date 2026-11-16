@@ -18,7 +18,8 @@ ARROW = {emails.OUT: "🏢 → 🚗", emails.IN: "🚗 → 🏢"}
 
 st.set_page_config(page_title="DR-10 emails", layout="wide")
 st.title("Email exchange")
-ctx = build_context(root=os.environ["CDG_DATA_ROOT"], run_date=os.environ.get("CDG_RUN_DATE"))
+ctx = build_context(root=st.session_state.get("cdg_root") or os.environ["CDG_DATA_ROOT"],
+                    run_date=st.session_state.get("cdg_run_date") or os.environ.get("CDG_RUN_DATE"))
 mail = emails.exchange(ctx)
 if mail.empty:
     st.info("No emails yet.")

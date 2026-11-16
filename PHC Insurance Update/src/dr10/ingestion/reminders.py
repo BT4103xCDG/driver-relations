@@ -265,14 +265,10 @@ def _send_failed(ctx: Context, officer: str, draft: dict[str, Any], error: str, 
     book.flush()
 
 
-def _call_task(ctx: Context, book, case: dict, reason: str) -> bool:
-    """Put the case on the officer call list (once)."""
-    cid = case["case_id"]
-    if not book.record_event(cid, "CALL_TASK_CREATED", reason=reason, idem_key=f"call:{cid}"):
-        return False
-    if case["status"] != states.ESCALATED:
-        book.transition(cid, states.ESCALATED, reason=reason, next_action="CALL", next_action_date=ctx.run_date.isoformat())
-    return True
+def _call_task(ctx: Context, book, case: dict, reason: str, text: str) -> bool:
+    """Put the case on the officer call list (once per round: see calls.py)."""
+    from ..calls import add_to_call_list
+    return add_to_call_list(ctx, book, case, reason, text)
 
 
 def run_reminders(ctx: Context) -> dict[str, int]:
@@ -330,12 +326,12 @@ def run_reminders(ctx: Context) -> dict[str, int]:
             or (call_step is not None and days is not None and days <= call_step["offset_days"])
         )
         if urgent or (kind == "scheduled" and "NO_EMAIL" in codes):
-            reason = (
-                "overdue" if days is not None and days < 0 else
-                "no insurance on record" if "NO_INSURANCE_ON_RECORD" in codes else
-                "no email on file" if "NO_EMAIL" in codes else f"no document with {days} days left"
+            reason, text = (
+                ("OVERDUE", "overdue") if days is not None and days < 0 else
+                ("NO_INSURANCE", "no insurance on record") if "NO_INSURANCE_ON_RECORD" in codes else
+                ("NO_EMAIL", "no email on file") if "NO_EMAIL" in codes else ("NO_DOC_NEAR_EXPIRY", f"no document with {days} days left")
             )
-            counts["call_tasks"] += int(_call_task(ctx, book, case, reason))
+            counts["call_tasks"] += int(_call_task(ctx, book, case, reason, text))
     book.flush()
     ctx.metrics.flush()
     if automatic_reminders_enabled(ctx):                                    # a failed send is reported, never stops the daily run

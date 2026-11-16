@@ -65,7 +65,7 @@ Hard -> `RESUBMISSION_REQUESTED` (the driver is emailed); soft -> `NEEDS_REVIEW`
 
 | Where | What you see |
 |---|---|
-| The review app, **Case review** | under the case title: "Read by pdf_text / rapidocr (OCR confidence n%) · classified COI · flags · note"; each field "found in the document" / "NOT found literally in the document" / "not extracted"; the five checks with the reason; an expander **"What the OCR read"** with the markdown the LLM saw; the document image next to it |
+| The review app, **Case review** | under the case title: "Read by pdf_text / rapidocr (OCR confidence n%) · classified COI · flags · note"; each field "matches the OCR text" / "not in the OCR text: check the image" / "not read"; the five checks with the reason; an expander **"What the OCR read"** with the markdown the LLM saw; the document image next to it |
 | The review app, **Queue** | the `reasons` column (for example `UNVERIFIED_EXTRACTION`, `EXTRACTION_FAILED`, `UNREADABLE`) and the status filter |
 | `<root>/markdown/<doc_key>.md` | the exact text OCR produced (and what the LLM was given) |
 | `dr10.extractions` | `engine, ocr_conf, flags, note, doc_type, markdown_uri, extraction_json` and the extracted fields |
@@ -103,7 +103,7 @@ Because the nine test documents have known values, `scripts/ocr_check.py` can sa
 
 | You see | Status | What it means | What to do |
 |---|---|---|---|
-| "NOT found literally in the document" for the plate or expiry; `UNVERIFIED_EXTRACTION` | R5 FAIL (soft), `NEEDS_REVIEW` | the OCR misread (or the model repaired) the value | open the image and the markdown expander; correct the value when approving |
+| "not in the OCR text: check the image" for the plate or expiry; `UNVERIFIED_EXTRACTION` | R5 FAIL (soft), `NEEDS_REVIEW` | the OCR misread (or the model repaired) the value | open the image and the markdown expander; correct the value when approving |
 | `EXTRACTION_FAILED`, note "not logged in" / "no LLM provider configured" | R1 FAIL (soft), `NEEDS_REVIEW` | the model could not be reached | fix the login (`databricks auth login`) and run the daily command again: it reads these documents again |
 | `UNREADABLE` | R1 FAIL (hard), `RESUBMISSION_REQUESTED` | almost no text: a blurry or tiny photo | the driver is emailed to send a clear copy |
 | `ENCRYPTED_DOC` | R1 FAIL (hard) | password-protected PDF | the driver is emailed for an unlocked copy |

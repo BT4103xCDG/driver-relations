@@ -38,7 +38,7 @@ The three facts about the case: the **vehicle** of the case, the **expiry FMS cu
 | | | | | the **latest** printed expiry is before the run date | `EXPIRED` | hard |
 | | | | | fewer than 30 days of cover left (not for cover notes) | `EXPIRING_SOON` | soft |
 | R4 | Extends the current FMS cover | `fields.end` | the expiry FMS holds | `end` is on or before it (an absurd year such as 2099 is treated as an OCR slip, not a failure) | `NOT_A_RENEWAL` | hard |
-| R5 | Extracted values are really written in the document | `grounded.vehicle_no`, `grounded.end` | the OCR text | the plate or the expiry is not literally in the OCR text | `UNVERIFIED_EXTRACTION` | soft |
+| R5 | The AI's reading matches the OCR text | `grounded.vehicle_no`, `grounded.end` | the OCR text | the plate or the expiry is not literally in the OCR text | `UNVERIFIED_EXTRACTION` | soft |
 
 Each check gives **PASS**, **FAIL** (with a one-sentence reason that names the values) or **SKIPPED**. If R1 fails, R2 to R5 are skipped (nothing to judge). If there is no expiry date, R4 is skipped. If FMS holds no expiry for the vehicle, R4 passes (nothing to extend).
 

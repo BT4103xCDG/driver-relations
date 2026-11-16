@@ -19,7 +19,7 @@ Every state change is an event in `ops.case_events`; nothing is edited in place.
 
 ## Safety design
 - No FMS write without an officer approval recorded in the audit trail.
-- Auto-verification only when every check passes, including "the extracted values are really written in the document". If no LLM answers, the document goes to an officer (`EXTRACTION_FAILED`), never rejected unread.
+- Auto-verification only when every check passes, including "the AI's reading matches the OCR text". If no LLM answers, the document goes to an officer (`EXTRACTION_FAILED`), never rejected unread.
 - The LLM only reads and explains; routing never depends on a model score. Cover notes are never bulk-approved.
 - No SMS and no automated calls: the officer call list is a reminder to phone.
 - Automatic insurance reminders are off by default; enabling them sends eligible pending drafts, while drafts with identification issues remain pending.

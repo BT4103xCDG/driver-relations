@@ -112,7 +112,7 @@ The same code runs on Databricks. What changes is where it runs and where state 
 |---|---|
 | DR-10 notebooks | `01_setup` and `02_daily_ingestion` ran end to end on serverless on 2026-11-16 with the live LLM (3 / 1 / 5 split), and the unit tests pass there |
 | DR-10 scheduled job | Not yet run as a schedule. It should stay paused until a real FMS and mailbox replace the simulation |
-| DR-10 review app | Deployed and running on Databricks Apps since 2026-11-16, reading the Delta tables through a SQL warehouse |
+| DR-10 review app | Ran on Databricks Apps on 2026-11-16 reading the Delta tables through a SQL warehouse. The app now runs the demo (`PHC Insurance Update/simulation/deploy/`), which needs no warehouse |
 | DR-13 app | Has an `app.yaml` in its own folder, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
 
 The DR-10 details are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md).

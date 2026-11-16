@@ -11,11 +11,11 @@
 Options: `--root .data` (where the mock FMS, mailbox and tables go), `--date YYYY-MM-DD` (default today; the mock data is dated around 2026-10-25), `setup.py --reset` reloads the mock records.
 
 ## Reminder review examples
-Use a fresh data root and the sample date so the fixed examples are exactly 7, 14, and 30 days from expiry:
+Use a fresh data root. The mock dates move with the run date, so on any day the examples are exactly 7, 14 and 30 days from expiry:
 
 ```bash
-python "PHC Insurance Update/scripts/setup.py" --root .data_reminder_demo --date 2026-11-13
-CDG_DATA_ROOT=.data_reminder_demo CDG_RUN_DATE=2026-11-13 python -m streamlit run "PHC Insurance Update/src/dr10/app/main.py"
+python "PHC Insurance Update/scripts/setup.py" --root .data_reminder_demo
+CDG_DATA_ROOT=.data_reminder_demo python -m streamlit run "PHC Insurance Update/src/dr10/app/main.py"
 ```
 
 The Reminders tab shows `SYN9010X` at D-7 with a missing email, `SYN9011X` at D-14 with a missing driver name, and `SYN9012X` as an eligible D-30 draft. Issues appear on the individual reminder drafts. If reusing an existing data root, add `--reset` to the setup command to reload the updated mock FMS CSVs, then refresh the app with the same root and date.

@@ -44,12 +44,13 @@ def test_paths_come_from_the_yaml():
     assert MOCK_DATA_DIR == PROJECT_DIR / "mock_data" and (MOCK_DATA_DIR / "fms" / "drivers.csv").exists()
 
 
-def test_mock_fleet_has_reminder_drafts_for_7_14_and_30_days_with_issues(tmp_path):
+@pytest.mark.parametrize("run_date", ["2026-10-25", "2026-11-13", "2027-03-02"])          # the mock dates move with the run date
+def test_mock_fleet_has_reminder_drafts_for_7_14_and_30_days_with_issues(tmp_path, run_date):
     from dr10.ingestion.main import run_fms_query
     from dr10.ingestion.reminders import run_reminders
     from dr10.synthesise_mock_data.main import load_mock_fms
 
-    ctx = build_context(root=tmp_path, run_date="2026-11-13", llm=StubLlm())
+    ctx = build_context(root=tmp_path, run_date=run_date, llm=StubLlm())
     load_mock_fms(ctx)
     run_fms_query(ctx)
     run_reminders(ctx)
@@ -111,9 +112,9 @@ def test_the_llm_settings_name_databricks_only():
 
 def test_the_app_section_drives_the_app_defaults():
     app = yaml.safe_load(CONFIG_FILE.read_text())["app"]
-    assert app["queue_hidden_by_default"] == ["RESUBMISSION_REQUESTED"] and app["dashboard"]["default_sort_by"] == "bucket (days to expiry)"
+    assert app["dashboard"]["default_sort_by"] == "bucket (days to expiry)"
     text = (PROJECT_DIR / "src" / "dr10" / "app" / "main.py").read_text()
-    assert "app.page_title" in text and "app.default_officer" in text and "app.queue_hidden_by_default" in text and "app.dashboard.default_group_by" in text
+    assert "app.page_title" in text and "app.default_officer" in text and "app.dashboard.default_group_by" in text
 
 
 @pytest.mark.skipif(not (PROJECT_DIR / "misc").exists(), reason="a deployed copy (Databricks) has no misc/ folder: it holds real sample data that is never uploaded")

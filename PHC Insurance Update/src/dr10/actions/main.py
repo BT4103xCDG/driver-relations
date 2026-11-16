@@ -191,14 +191,17 @@ def deassociate(ctx: Context, case_ids: list[str], officer: str) -> dict[str, An
                 book.record_event(case_id, "DEASSOCIATION_BLOCKED", actor=officer, reason="driver still logged into the Driver App", approval_id=approval_id)
                 if case["status"] in CALLABLE:
                     book.transition(case_id, states.ESCALATED, actor=officer, reason="driver still logged into the Driver App: call them to log out",
-                                    next_action="CALL", next_action_date=ctx.run_date.isoformat())
+                                    next_action="CALL", next_action_date=ctx.run_date.isoformat(), call_reason="LOGGED_IN", before_call=case["status"])
             book.update(case_id, fms_assignment=PENDING_LOGOUT)
             logged_in.append(case_id)
         book.flush()
     return {"deassociated": len(removed), "logged_in": len(logged_in), "failed": failed}
 
 
-def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list[str], note: str = "") -> dict[str, Any]:
+def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list[str], note: str = "",
+                         message: dict[str, str] | None = None) -> dict[str, Any]:
+    """Send the document back: the case waits for the driver, who is emailed the reasons (the templated email, or `message` with the
+    to / subject / body the officer edited in the app)."""
     book = ctx.casebook()
     case = book.get(case_id)
     if case is None or case["status"] not in (states.NEEDS_REVIEW, states.AUTO_VERIFIED, states.INTERIM_COVER, states.ESCALATED):
@@ -209,7 +212,7 @@ def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list
     followup_days = int(ctx.config.threshold("resubmission_followup_days", 7))
     book.transition(case_id, states.RESUBMISSION_REQUESTED, actor=officer, reason=note or ",".join(hard), event_type="OFFICER_REJECTED",
                     reasons=hard, next_action="AWAIT_DRIVER", next_action_date=(ctx.run_date + timedelta(days=followup_days)).isoformat())
-    sent = send_resubmission(ctx, book.get(case_id), f"officer:{case_id}:{ctx.clock.now_iso()}", hard)
+    sent = send_resubmission(ctx, book.get(case_id), f"officer:{case_id}:{ctx.clock.now_iso()}", hard, message=message)
     book.record_event(case_id, "RESUBMISSION_SENT", actor=officer, reason=",".join(hard), payload=sent)
     ctx.metrics.record(case_id, "dr10", "officer_review", seconds=0, officer_seconds=float(ctx.config.threshold("review_seconds_per_case", 45)), actor=officer)
     book.flush()
@@ -219,7 +222,10 @@ def request_resubmission(ctx: Context, case_id: str, officer: str, reasons: list
 
 def escalate(ctx: Context, case_id: str, officer: str, note: str = "") -> None:
     book = ctx.casebook()
+    case = book.get(case_id)
     book.transition(case_id, states.ESCALATED, actor=officer, reason=note or "escalated by officer", event_type="OFFICER_ESCALATED",
-                    next_action="CALL", next_action_date=ctx.run_date.isoformat())
-    book.record_event(case_id, "CALL_TASK_CREATED", actor=officer, reason=note, idem_key=f"call:{case_id}")
+                    next_action="CALL", next_action_date=ctx.run_date.isoformat(), call_reason="OFFICER", call_note=note or None,
+                    before_call=case["attrs"].get("before_call") if case["status"] == states.ESCALATED else case["status"])
+    book.record_event(case_id, "CALL_TASK_CREATED", actor=officer, reason=note or "escalated by officer", payload={"call_reason": "OFFICER"},
+                      idem_key=f"call:{case_id}:officer:{ctx.clock.now_iso()}")
     book.flush()

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
@@ -35,7 +36,7 @@ from .state import ScenarioState
 
 
 def new_scenario(build: Callable[[], Context], start: str | date, seed: int = 7, test_pack: bool = False,
-                 auto_reminders: bool = True) -> Context:
+                 auto_reminders: bool = True, unmatched_examples: bool = False) -> Context:
     """auto_reminders: switch on automatic sending (the Reminders tab toggle), so simulated drivers receive their reminders;
     with it off, reminders stay drafts until someone sends them from the app."""
     from dr10.ingestion.reminders import set_automatic_reminders
@@ -50,8 +51,40 @@ def new_scenario(build: Callable[[], Context], start: str | date, seed: int = 7,
     seed_cases(ctx)
     state = ScenarioState(ctx.root, ctx.config.get("sim.folder", "sim"))
     state.data["seed"], state.data["last_day"] = seed, (parse_any(start) - timedelta(days=1)).isoformat()
+    if unmatched_examples:
+        deliver_unmatched_examples(ctx, state)
     state.save()
     return ctx
+
+
+def deliver_unmatched_examples(ctx: Context, state: ScenarioState) -> int:
+    """Three driver emails no case can be found for, so the Unmatched mail tab has work in it: a blurry photo from an unknown address,
+    a question with no attachment, and a renewal from a driver whose cover runs out in more than 90 days (no case is open yet)."""
+    import random
+
+    from cdg_common.adapters import Attachment, EmailMessage
+    from dr10.synthesise_mock_data.test_documents import TEST_DOCUMENTS
+
+    from .documents import make_spec, render
+    rng, today = random.Random(f"unmatched-{state.data.get('seed')}"), ctx.run_date
+    at = f"{today.isoformat()}T{{}}:00"
+    blurry = next(d for d in TEST_DOCUMENTS if d.file == "Small_Blurry.png")
+    mail = [EmailMessage("", "kopi.uncle88@example.com", [], "insurance", "Hi, here is my insurance. Thank you", at.format("10:12"),
+                         [Attachment("IMG_2041.png", "image/png", Path(blurry.path).read_bytes())]),
+            EmailMessage("", "ahmad.drives@example.com", [], "Question about my insurance",
+                         "Hello, when do I need to send my new insurance? My car is the white Toyota. Thanks", at.format("11:40"))]
+    records = ctx.fms.export_insurance_records()
+    later = records[pd.to_datetime(records["INS_EXPIRY"], errors="coerce") > pd.Timestamp(today + timedelta(days=120))].sort_values("VEH_REGN")
+    if len(later):
+        far = later.iloc[0]
+        spec = make_spec(rng, state.next_doc_id(), far["VEH_REGN"], far.get("policy_holder") or far.get("DRV_NM") or "DRIVER", far.get("insurer"),
+                         far["INS_EXPIRY"], today, photo_rate=0.0)
+        state.documents[spec.filename] = spec.to_dict() | {"case_id": None, "sent_on": today.isoformat()}
+        mail.append(EmailMessage("", "renewed.early@example.com", [], "Renewed insurance", "Hi, I renewed my insurance early, please update. Thanks",
+                                 at.format("15:05"), [Attachment(spec.filename, spec.content_type, render(spec, rng))]))
+    for message in mail:
+        ctx.mailbox.deliver(message)
+    return len(mail)
 
 
 def run_day(ctx: Context, state: ScenarioState, day: date, officers: bool = True) -> dict[str, Any]:
