@@ -22,4 +22,4 @@
 - **Reminder drafts:** editing the name, vehicle or expiry does not change the message text; an edited "To" address is not written back to FMS; two officers pressing Send at the same moment can both send it; the reminder days are also fixed in code (`REMINDER_OFFSETS`), not only in `config.yml`.
 - **Refused reminders:** an address the mail server keeps refusing is tried, and logged, on every run; it does not move to the call list after repeated failures.
 - **Approved insurer list:** CDG has not sent it, so no check compares the insurer against it.
-- **Databricks:** the review app has not run on Databricks Apps, and a clean end-to-end daily run with the live LLM on Databricks is still to do.
+- **Databricks:** the daily run with the live LLM and the review app were verified on Databricks (2026-11-16); the scheduled job (`dr10_main_pipeline`) has not been run as a schedule.

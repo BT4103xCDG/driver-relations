@@ -110,16 +110,16 @@ The same code runs on Databricks. What changes is where it runs and where state 
 
 | Part | Status |
 |---|---|
-| DR-10 notebooks | Each step was tried on serverless on 2026-10-26, deployed from the original workspace. A clean end-to-end run is still to do |
+| DR-10 notebooks | `01_setup` and `02_daily_ingestion` ran end to end on serverless on 2026-11-16 with the live LLM (3 / 1 / 5 split), and the unit tests pass there |
 | DR-10 scheduled job | Not yet run as a schedule. It should stay paused until a real FMS and mailbox replace the simulation |
-| DR-10 review app | Has an `app.yaml`, but has not been run on Databricks Apps |
+| DR-10 review app | Deployed and running on Databricks Apps since 2026-11-16, reading the Delta tables through a SQL warehouse |
 | DR-13 app | Has an `app.yaml` in its own folder, and its storage is tested against a stand-in warehouse, but it has not been run on Databricks Apps |
 
 The DR-10 details are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md).
 
 ### Deploying from this repository
 
-The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.py`, `databricks.yml` and `resources/`, which exist only in the original `Capstone_Project_Code` workspace, so they need to be replaced or brought across.
+The DR-10 steps below were run on 2026-11-16. The DR-10 guide also mentions `tools/ws_sync.py`, `databricks.yml` and `resources/`, which exist only in the original `Capstone_Project_Code` workspace; they are not needed. Instead of a Git folder you can upload a copy with `databricks workspace import-dir <folder> /Users/<you>/<folder>`, and run a notebook with `databricks jobs submit` (a `notebook_task` with `base_parameters`).
 
 **DR-10 pipeline**
 
@@ -131,8 +131,8 @@ The steps below have **not been run yet**. The DR-10 guide uses `tools/ws_sync.p
 **DR-10 review app**
 
 1. The app uploads only its own folder, so first run `cp -R Common/cdg_common "PHC Insurance Update/src/cdg_common"`. This copy is git-ignored.
-2. Deploy `PHC Insurance Update/` as a Databricks App, using its `app.yaml`, with a SQL warehouse attached as the `sql-warehouse` resource.
-3. Give the app's identity `USE CATALOG`, `USE SCHEMA`, `SELECT` and `MODIFY` on the `dr10` and `ops` schemas, and `READ VOLUME` on `dr10.files`.
+2. Deploy `PHC Insurance Update/` as a Databricks App, using its `app.yaml`, with a SQL warehouse attached as the `sql-warehouse` resource. If the notebooks used a `schema_suffix`, set the same `CDG_SCHEMA_SUFFIX` in `app.yaml`.
+3. Give the app's identity `USE CATALOG`, `USE SCHEMA`, `SELECT`, `MODIFY` and `CREATE TABLE` on the `dr10` and `ops` schemas, and `READ VOLUME` on `dr10.files`. The full commands are in [databricks.md](PHC%20Insurance%20Update/docs/how-to-run/databricks.md), section 7. The workspace allows only 3 apps, and a stopped app still counts.
 
 **DR-13 app**
 
