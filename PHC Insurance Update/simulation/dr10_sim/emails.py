@@ -153,7 +153,7 @@ def checks_for(ctx: Context, doc_key: str) -> pd.DataFrame:
 
 def preview_file(path: str | Path | None, width: int = 700) -> bytes | None:
     """First page of a PDF or the image itself, as a PNG. None when the file is missing or cannot be opened (e.g. a locked PDF).
-    Files on a Unity Catalog volume are fetched with the review app's `local_file`, as the case review screen does."""
+    Files on a Unity Catalog volume are fetched with the review app's `local_file`, as the case window does."""
     path = local_file(str(path) if path else None)
     if path is None:
         return None

@@ -65,7 +65,7 @@ Hard -> `RESUBMISSION_REQUESTED` (the driver is emailed); soft -> `NEEDS_REVIEW`
 
 | Where | What you see |
 |---|---|
-| The review app, **Case review** | under the case title: "Read by pdf_text / rapidocr (OCR confidence n%) · classified COI · flags · note"; each field "matches the OCR text" / "not in the OCR text: check the image" / "not read"; the five checks with the reason; an expander **"What the OCR read"** with the markdown the LLM saw; the document image next to it |
+| The review app, the **case window** | under the case title: "Read by pdf_text / rapidocr (OCR confidence n%) · classified COI · flags · note"; each field "matches the OCR text" / "not in the OCR text: check the image" / "not read"; the five checks with the reason; an expander **"What the OCR read"** with the markdown the LLM saw; the document image next to it |
 | The review app, **Queue** | the `reasons` column (for example `UNVERIFIED_EXTRACTION`, `EXTRACTION_FAILED`, `UNREADABLE`) and the status filter |
 | `<root>/markdown/<doc_key>.md` | the exact text OCR produced (and what the LLM was given) |
 | `dr10.extractions` | `engine, ocr_conf, flags, note, doc_type, markdown_uri, extraction_json` and the extracted fields |

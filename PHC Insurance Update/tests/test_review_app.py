@@ -307,11 +307,11 @@ def test_the_streamlit_app_runs_and_an_officer_can_approve_from_it(tmp_path, mon
     assert len(at.dataframe) >= 1 and at.sidebar.text_input[0].value == "officer.demo"
     target = next(c for c in review.casebook().all() if c["status"] == states.AUTO_VERIFIED)
     at.sidebar.text_input[0].set_value("officer.app").run()
-    at.session_state["case_review_pick"] = target["case_id"]                           # as if the officer clicked its row in Case review
+    at.session_state["case_pick"] = target["case_id"]                                  # as if the officer clicked its row in Today's work
     at.run()
     assert not at.exception and any("matches the OCR text" in m.value for m in at.markdown)
     assert any("Checks, in order" in m.value for m in at.markdown)
-    at.button(key=f"review_{target['case_id']}_approve").click().run()
+    at.button(key=f"pick_{target['case_id']}_approve").click().run()
     assert not at.exception and any("FMS updated" in t.value for t in at.toast)                    # the result shows as a notice after the reload
     assert review.casebook().get(target["case_id"])["status"] == states.CLOSED
     events = review.store.require("ops.case_events")
@@ -328,7 +328,7 @@ def test_selecting_a_case_does_not_reopen_the_reminder_dialog(tmp_path, monkeypa
     review = build_review_world(tmp_path)
     svc = ReviewService(review, OFFICER)
     draft = svc.reminder_drafts()[0]
-    target_case = svc.cases("In progress")["Case"].iloc[0]                              # the Show filter opens on In progress
+    target_case = svc.cases("In progress")["Case"].iloc[0]
     monkeypatch.setenv("CDG_DATA_ROOT", str(review.root))
     monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
     app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
@@ -338,7 +338,7 @@ def test_selecting_a_case_does_not_reopen_the_reminder_dialog(tmp_path, monkeypa
     reminder_input_key = f"reminder_to_{draft['draft_id']}"
     at.button(key=f"review_reminder_{draft['draft_id']}").click().run()
     assert any(item.key == reminder_input_key for item in at.text_input)
-    at.session_state["case_review_pick"] = target_case
+    at.session_state["case_pick"] = target_case
     at.run()
 
     assert not at.exception, [str(e.value) for e in at.exception]

@@ -22,7 +22,7 @@ for candidate in (_HERE.parents[2], _HERE.parents[4] / "Common"):          # ...
 from cdg_common import ui                                                    # noqa: E402
 from cdg_common.buckets import DISPLAY_NAME, LABEL_ORDER                     # noqa: E402
 from dr10.app import dashboard, reporting                                   # noqa: E402
-from dr10.app.service import VIEWS, ReviewService, filter_cases, trace_fields  # noqa: E402
+from dr10.app.service import ReviewService, filter_cases, trace_fields  # noqa: E402
 from dr10.actions.main import APPROVABLE, ActionError                    # noqa: E402
 from cdg_common.config import Config                                         # noqa: E402
 from cdg_common.env import on_databricks                                      # noqa: E402
@@ -364,13 +364,15 @@ def show_case(case_id: str | None, key: str) -> None:
         st.session_state.pop(f"{key}_shown", None)
 
 
-tab_queue, tab_case, tab_reminders, tab_dash, tab_unmatched = st.tabs(["Today's work", "Case review", "Reminders", "Dashboard", "Unmatched mail"])
+tab_queue, tab_reminders, tab_dash, tab_unmatched = st.tabs(["Today's work", "Reminders", "Dashboard", "Unmatched mail"])
 
 # ------------------------------------------------------------------------------------------------------------------------------ today's work
 with tab_queue:
     refresh_bar("queue")
     if "queue_feedback" in st.session_state:                       # set by a bulk action just before the page reloaded
         st.success(st.session_state.pop("queue_feedback"))
+    if st.session_state.get("case_pick") in STATUS_OF:                     # a case opened by its id (tests and links) rather than by a click
+        open_case(st.session_state["case_pick"], "pick")
     counts = everything["List"].value_counts()
     in_progress, expired, closed = st.tabs([f"In progress ({counts.get('In progress', 0)})", f"Expired ({counts.get('Expired', 0)})",
                                             f"Closed ({counts.get('Closed', 0)})"])
@@ -402,20 +404,6 @@ with tab_queue:
         st.caption("Resolved: Renewed (approved, FMS updated) or Removed from FMS (expired, taken off the driver).")
         chosen_case = case_list("Closed", "closed")
         show_case(chosen_case, "closed")
-
-# --------------------------------------------------------------------------------------------------------------------------- case review
-with tab_case:
-    refresh_bar("case")
-    if "case_feedback" in st.session_state:                        # set by the resend window just before the page reloaded
-        message, kind = st.session_state.pop("case_feedback")
-        (st.success if kind == "success" else st.error)(message)
-    view = st.radio("Show", VIEWS, index=VIEWS.index("All"), horizontal=True, key="case_view")
-    st.caption("Every case is here, including closed and replaced ones.")
-    chosen_case = case_list(view, "review")
-    if st.session_state.get("case_review_pick") in STATUS_OF:            # opened by name (tests and links) rather than by a click
-        open_case(st.session_state["case_review_pick"], "review")
-    else:
-        show_case(chosen_case, "review")
 
 # ---------------------------------------------------------------------------------------------------------------------------------- unmatched
 with tab_unmatched:

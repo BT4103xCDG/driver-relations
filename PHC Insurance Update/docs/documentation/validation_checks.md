@@ -75,7 +75,7 @@ Edit any value in a copy of a file and run the script again to see which check r
 
 - `dr10.check_results`: one row per document per check, in order: `rule_id, name, status, severity, reason, detail` (`status` is PASS / FAIL / SKIPPED).
 - `dr10.routes`: one row per document: `route, primary_reason, reasons, hard_failed, soft_failed, summary`.
-- The review app, Case review tab: the hard / soft / passed counts, the summary, and the five checks with a tick, a cross or a dash and the reason.
+- The review app, case window (click a case on Today's work): the hard / soft / passed counts, the summary, and the five checks with a tick, a cross or a dash and the reason.
 - The values in `config.yml` that change the checks: `thresholds.min_remaining_days`, `cover_note_days`, `interim_extension_months`.
 
 ## 6. What the checks deliberately do not check
