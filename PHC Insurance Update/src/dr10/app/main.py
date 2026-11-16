@@ -201,7 +201,7 @@ def refresh_bar(key: str, also=None) -> None:
         if also:
             also()
         st.rerun()
-    when.caption(f"Last updated {pd.Timestamp.now():%H:%M:%S}")
+    when.caption(f"Last updated {pd.Timestamp.now(tz='Asia/Singapore'):%H:%M:%S}")      # Singapore time: a Databricks App's clock is UTC
 
 
 def case_list(name: str, key: str) -> str | None:

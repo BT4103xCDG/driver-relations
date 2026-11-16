@@ -31,6 +31,9 @@ def test_live_and_simulation_share_a_history_but_not_their_changes(tmp_path):
     worlds.prepare(TODAY)
     assert worlds.progress["ready"] and worlds.baseline_days() == [FIRST, date(2026, 10, 26), TODAY]
     assert worlds.live_day() == TODAY and worlds.sim_day() == TODAY
+    for world in (worlds.live, worlds.sim):                                         # today always opens with an AI / OCR mismatch to judge
+        cases = ReviewService(build(str(world), "2026-10-27")(), "officer.tan").cases("In progress")
+        assert ((cases["Status"] == "Needs officer review") & cases["Next action"].str.contains("ai and ocr disagree")).any()
 
     live_case = an_open_case(worlds.live, "2026-10-27")                          # an officer acts on Live today
     ReviewService(build(str(worlds.live), "2026-10-27")(), "officer.tan").escalate(live_case, "live change")
@@ -52,3 +55,6 @@ def test_live_and_simulation_share_a_history_but_not_their_changes(tmp_path):
     again.prepare(date(2026, 10, 28))
     assert again.live_day() == date(2026, 10, 28) and escalated(again.live, "2026-10-28", live_case)   # Live kept and brought up to date
     assert again.sim_day() == date(2026, 10, 28) and not escalated(again.sim, "2026-10-28", sim_case)  # Simulation fresh
+    redeployed = Worlds(tmp_path, build, FIRST, seed=3, test_pack=False, code_version="new code")   # same disk, other code
+    redeployed.prepare(date(2026, 10, 28))
+    assert redeployed.live_day() == date(2026, 10, 28) and not escalated(redeployed.live, "2026-10-28", live_case)   # Live made again

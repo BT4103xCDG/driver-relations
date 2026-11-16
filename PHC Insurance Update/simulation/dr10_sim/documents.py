@@ -2,6 +2,8 @@
 
     make_spec(...)   what the document prints (vehicle, holder, insurer, policy no., dates) and which fault, if any, it carries
     render(spec)     the file: a PDF with a text layer, a phone photo (JPEG, slightly rotated / blurred), or a password-locked PDF
+                     (cover notes are always PDFs: whether OCR on a photo spots a cover note differs between machines, and the demo
+                     should show the Temporary cover step everywhere)
 
 Faults and the route the five checks should give:
     clean           AUTO_VERIFIED (a photo may go to NEEDS_REVIEW if the OCR slips)
@@ -12,6 +14,8 @@ Faults and the route the five checks should give:
     encrypted       RESUBMISSION_REQUESTED  ENCRYPTED_DOC
     unreadable      RESUBMISSION_REQUESTED  UNREADABLE
     not_insurance   RESUBMISSION_REQUESTED  NOT_INSURANCE
+    ai_misread      NEEDS_REVIEW            UNVERIFIED_EXTRACTION (a clean PDF, but the stand-in AI reads an expiry date the document does
+                                            not print; never picked at random: the demo sends one so the AI / OCR check always has a case)
 """
 from __future__ import annotations
 
@@ -57,6 +61,8 @@ class DocSpec:
 
     @property
     def expected_routes(self) -> set[str]:
+        if self.fault == "ai_misread":
+            return {states.NEEDS_REVIEW}
         if self.fault != "clean":
             return {states.RESUBMISSION_REQUESTED}
         return {states.AUTO_VERIFIED, states.NEEDS_REVIEW} if self.form == "photo" else {states.AUTO_VERIFIED}
@@ -84,7 +90,7 @@ def make_spec(rng: random.Random, doc_id: str, veh: str, holder: str, insurer: s
         printed = vehicle.generate_fake(rng)
         while printed == veh:
             printed = vehicle.generate_fake(rng)
-    form = "pdf" if fault in ("encrypted", "not_insurance") else "photo" if fault == "unreadable" or rng.random() < photo_rate else "pdf"
+    form = "pdf" if fault in ("encrypted", "not_insurance", "ai_misread") or doc_type == "COVER_LETTER" else "photo" if fault == "unreadable" or rng.random() < photo_rate else "pdf"
     insurer = insurer or rng.choice(("INCOME", "HARBOURLIGHT ASSURANCE", "ETIQA INSURANCE", "HL ASSURANCE"))
     policy_no = f"{insurer[:2]}-PHV-{start.year}-{rng.randint(100000, 999999)}"
     return DocSpec(doc_id, veh, printed, holder, insurer, policy_no, iso(start), None if fault == "no_expiry" else iso(end), iso(today),

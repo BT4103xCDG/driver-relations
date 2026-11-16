@@ -104,9 +104,9 @@ The mock FMS dates move with the run date (setup shifts them from `sim.mock_data
 CDG_DATA_ROOT=.data_demo .venv/bin/python -m streamlit run "PHC Insurance Update/simulation/app/main.py"
 ```
 
-When the app starts it simulates the history from 25 Oct 2026 up to today once (about a minute): drivers reply, reminders go out, and simulated officers work the queue until 5 days before today, so the latest documents are left for you. Then the sidebar offers two worlds, each with the **Officer review** and **Emails** pages:
+When the app starts it simulates the history from 25 Oct 2026 up to today once (about a minute): drivers reply, reminders go out, and simulated officers work the queue until 5 days before today, so the latest documents are left for you. Today always opens with at least one document where the AI and the OCR disagree (Needs officer review), so that check can be shown. Then the sidebar offers two worlds, each with the **Officer review** and **Emails** pages:
 
-- **Live**: today in Singapore, the way an officer would use it. Only today can be changed. It is kept between restarts and moves on with the real date.
+- **Live**: today in Singapore, the way an officer would use it. Only today can be changed. It is kept between restarts and moves on with the real date; it starts again from the history when the code changes.
 - **Simulation**: a sandbox with the same history. Pick any day (past, today or ahead) and change anything; **Next day**, **Next week** and **Restart simulation** are in the sidebar. It is rebuilt each time the app starts. Delete the `CDG_DATA_ROOT` folder to rebuild Live too.
 
 Today's work shows three lists, each case on exactly one: **In progress**, **Expired** (insurance ran out; remove the vehicle from FMS) and **Closed** (renewed, or removed from FMS). Click a row to open the case in a window.
