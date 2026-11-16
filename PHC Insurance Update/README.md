@@ -64,7 +64,7 @@ python3.12 -m venv .venv
 
 **Before you start:**
 
-- **Add the test pack.** It holds fictional documents but is git-ignored, so it does not come with a clone. Get `Mock PHC Insurance Test Pack` from a teammate and place it at `PHC Insurance Update/Data/Mock PHC Insurance Test Pack/`. Without it, `setup.py` stops with `FileNotFoundError`.
+- **Add the test pack.** It holds fictional documents but is git-ignored, so it does not come with a clone. Get `Mock PHC Insurance Test Pack` from a teammate and place it at `PHC Insurance Update/Data/Mock PHC Insurance Test Pack/`. Without it, `setup.py` stops with `FileNotFoundError`. The phone photo used by `tests/test_ocr_regression.py` (`tests/data/`) is git-ignored the same way; without it those two tests are skipped.
 - **Log in for the LLM.** Run `databricks auth login --host https://<your-workspace>`, and `export DATABRICKS_CONFIG_PROFILE=<profile>` if it is not your default profile. Without a login, documents that need the LLM go to `NEEDS_REVIEW` as `EXTRACTION_FAILED`. They are read again on the next daily run once the login works.
 
 **Run the steps** in two terminals, so you can watch the app change:
