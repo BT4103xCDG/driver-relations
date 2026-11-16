@@ -2,7 +2,7 @@
 import pytest
 
 from dr10 import states, tokens
-from dr10.validate_insurance.checks import CHECKS
+from dr10.validate_insurance.checks import active_checks
 from dr10.validate_insurance.main import CHECKS as CHECK_TABLE, ROUTES, route_pending
 
 #: what the five checks must conclude for each test document (route, main reason), with the run date 2026-10-25
@@ -10,10 +10,10 @@ EXPECTED = {
     "document_001.pdf": (states.RESUBMISSION_REQUESTED, "EXPIRED"),              # expired 2026-02-01
     "document_002.pdf": (states.RESUBMISSION_REQUESTED, "VEHICLE_MISMATCH"),     # printed for another vehicle
     "document_003.pdf": (states.RESUBMISSION_REQUESTED, "MISSING_EXPIRY"),
-    "document_004.pdf": (states.AUTO_VERIFIED, None),                            # two printed dates: not one of the five checks any more
+    "document_004.pdf": (states.NEEDS_REVIEW, "CONFLICTING_EXPIRY"),             # two printed expiry dates (R6): a person checks
     "document_005.pdf": (states.RESUBMISSION_REQUESTED, "EXPIRED"),              # ended 2026-10-15
-    "document_006.pdf": (states.AUTO_VERIFIED, None),                            # starts after the old cover: not one of the five checks any more
-    "Etiqa_Cover_Letter.png": (states.AUTO_VERIFIED, None),                      # a cover note: interim proposal
+    "document_006.pdf": (states.NEEDS_REVIEW, "COVERAGE_GAP"),                   # starts 3 days after the old cover ended (R7)
+    "Etiqa_Cover_Letter.png": (states.NEEDS_REVIEW, "CONFLICTING_EXPIRY"),       # a cover note: period end and 30-day validity (R6), no private-hire wording (R10)
     "Income.png": (states.NEEDS_REVIEW, "UNVERIFIED_EXTRACTION"),                # the OCR garbles the plate, so a person confirms it
     "Small_Blurry.png": (states.RESUBMISSION_REQUESTED, "UNREADABLE"),
 }
@@ -35,11 +35,11 @@ def test_every_document_gets_exactly_one_route_and_the_expected_one(routed):
         assert routes.loc[file, "route"] == route and (reason is None or routes.loc[file, "primary_reason"] == reason), (file, routes.loc[file, ["route", "reasons"]].to_dict())
 
 
-def test_all_five_checks_are_recorded_in_order_for_every_document(routed):
+def test_every_active_check_is_recorded_in_order_for_every_document(routed):
     ctx, _, routes = routed
     checks = ctx.store.require(CHECK_TABLE)
-    assert checks.groupby("doc_key").size().eq(5).all() and checks.doc_key.nunique() == 9
-    assert checks.groupby("doc_key").rule_id.apply(list).map(lambda ids: ids == [r for r, _, _ in CHECKS]).all()
+    assert checks.groupby("doc_key").size().eq(11).all() and checks.doc_key.nunique() == 9
+    assert checks.groupby("doc_key").rule_id.apply(list).map(lambda ids: ids == [r for r, _, _ in active_checks(ctx.config)]).all()
     assert checks.name.notna().all() and set(checks.status) <= {"PASS", "FAIL", "SKIPPED"}
     failed = checks[checks.status == "FAIL"]
     assert failed.reason.notna().all() and failed.detail.str.len().gt(0).all()
@@ -54,7 +54,7 @@ def test_the_unsafe_documents_are_never_auto_verified(routed):
 def test_every_failed_document_has_one_summary_with_the_hard_and_soft_counts(routed):
     ctx, _, routes = routed
     failed = routes[routes.route != states.AUTO_VERIFIED]
-    assert len(failed) == 6 and failed.summary.str.contains("stub summary").all() and failed.summary.str.contains(r"^\d+ hard and \d+ soft checks failed\.").all()
+    assert len(failed) == 9 and failed.summary.str.contains("stub summary").all() and failed.summary.str.contains(r"^\d+ hard and \d+ soft checks failed\.").all()
     assert (failed.hard_failed + failed.soft_failed >= 1).all() and (routes[routes.route == states.AUTO_VERIFIED].summary == "All checks passed.").all()
     assert not {"confidence", "field_confidence"} & set(routes.columns)
     book = ctx.casebook()

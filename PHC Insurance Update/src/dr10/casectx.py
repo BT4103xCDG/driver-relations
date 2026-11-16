@@ -18,6 +18,7 @@ class CaseContext:
     current_expiry: date | None          # the insurance expiry FMS holds today
     run_date: date
     policies: dict[str, str] | None = None   # policy number -> the vehicle FMS holds it for (only loaded when check R8 is on)
+    fms_holder: str | None = None            # the policyholder on the policy FMS holds today (check R11)
 
     @classmethod
     def build(cls, ctx: Context, case: dict[str, Any]) -> "CaseContext":
@@ -25,4 +26,5 @@ class CaseContext:
         policy = ctx.fms.get_policy(veh) or {}
         driver = ctx.fms.get_driver(veh) or {}
         return cls(case_id=case["case_id"], veh_regn=veh, driver_name=driver.get("DRV_NM") or case["attrs"].get("driver_name"),
-                   current_expiry=parse_any(policy.get("INS_EXPIRY") or case.get("expiry_date")), run_date=ctx.run_date)
+                   current_expiry=parse_any(policy.get("INS_EXPIRY") or case.get("expiry_date")), run_date=ctx.run_date,
+                   fms_holder=policy.get("policy_holder"))

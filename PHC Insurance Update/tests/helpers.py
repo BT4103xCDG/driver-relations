@@ -121,9 +121,15 @@ class StubLlm:
         from dr10.synthesise_mock_data.test_documents import TEST_DOCUMENTS
         stub = cls()
         issue = {"Etiqa_Cover_Letter.png": "2026-09-29"}
+        extra_end = {"document_004.pdf": "2028-09-30", "Etiqa_Cover_Letter.png": "2026-10-29"}       # what the live model also lists as expiry dates
+        printed = {                                                                                   # (policyholder, start) as the live model read them
+            "document_001.pdf": ("ALEX TAN", "2025-02-01"), "document_002.pdf": ("JAMIE LIM", "2026-10-01"), "document_003.pdf": ("TAYLOR GOH", "2026-10-01"),
+            "document_004.pdf": ("MORGAN LEE", "2026-10-01"), "document_005.pdf": ("CAMERON ONG", "2025-10-16"), "document_006.pdf": ("CAMERON ONG", "2026-10-18"),
+            "Etiqa_Cover_Letter.png": ("EZ DRIVE PTE. LTD", "2026-10-08"), "Income.png": ("YATTNRJDE", "2025-10-18")}
         for d in TEST_DOCUMENTS:
             if d.vehicle_no:
-                stub.register(d.vehicle_no, **record(d.vehicle_no, None, None, d.end, None, None, d.doc_type, issue=issue.get(d.file), extra_end="2028-09-30" if d.file == "document_004.pdf" else None))
+                holder, start = printed.get(d.file, (None, None))
+                stub.register(d.vehicle_no, **record(d.vehicle_no, holder, start, d.end, None, None, d.doc_type, issue=issue.get(d.file), extra_end=extra_end.get(d.file)))
         return stub
 
     def complete_json(self, system: str, user: str, max_tokens: int = 600) -> dict:

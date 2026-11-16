@@ -11,15 +11,21 @@ Optional checks, switched on in config.yml (`checks.extra`); each failure is sof
     R7  the new cover starts by the day after the current FMS expiry (no gap in cover)
     R8  the policy number is not already on file for another vehicle
     R9  the text holds no instructions aimed at the model (an attempt to steer the extraction)
+    R10 the document shows the vehicle is covered for private-hire use
+    R11 the policyholder on the document is the one FMS holds, or the driver
 
 They run in this order. Each gives PASS, FAIL (with a one-sentence reason) or SKIPPED (an earlier check made it meaningless).
 A `hard` failure sends the document back to the driver, a `soft` failure sends it to an officer, no failure = AUTO_VERIFIED.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Callable
+
+from rapidfuzz import fuzz
 
 from cdg_common.config import Config
 from cdg_common.dates import iso, parse_any
@@ -30,7 +36,7 @@ from ..ocr_extraction.fields import Extraction
 #: when several reasons apply, the first in this list is the one reported to the driver / shown first to the officer
 PRECEDENCE = ["ENCRYPTED_DOC", "UNREADABLE", "NOT_INSURANCE", "EXTRACTION_FAILED", "VEHICLE_MISMATCH", "MISSING_VEHICLE", "MISSING_EXPIRY",
               "EXPIRED", "NOT_A_RENEWAL", "EXPIRING_SOON", "UNVERIFIED_EXTRACTION", "SUSPICIOUS_TEXT", "CONFLICTING_EXPIRY", "COVERAGE_GAP",
-              "POLICY_REUSED"]
+              "POLICY_REUSED", "PH_USE_NOT_SHOWN", "HOLDER_MISMATCH"]
 
 
 @dataclass
@@ -136,6 +142,12 @@ R6 = "The document gives a single expiry date"
 R7 = "The new cover starts without a gap"
 R8 = "The policy number is not used by another vehicle"
 R9 = "No instructions hidden in the document text"
+R10 = "The document covers private-hire use"
+R11 = "The policyholder matches FMS"
+
+#: wording that shows private-hire use: "private hire (car)", PHV / PHC, "hire or reward", "hirer's business", ride-hailing
+PRIVATE_HIRE = re.compile(r"private[\s-]*hire|\bp\.?h\.?[vc]\b|hire\s*or\s*reward|hirer'?s\s*business|ride[\s-]*hail", re.I)
+HOLDER_MIN_SCORE = 85           # fuzzy match (0-100): OCR slips such as YATTNRJDE / YATTNRIDE still match, a different name does not
 
 
 def r6_one_expiry(f: Facts) -> RuleResult:
@@ -169,6 +181,38 @@ def r9_no_instructions(f: Facts) -> RuleResult:
     return _pass("R9", R9)
 
 
+def _document_text(ex: Extraction) -> str | None:
+    """The OCR markdown the extraction was made from (None when the file is not there, e.g. an old extraction on another compute)."""
+    try:
+        return Path(ex.markdown_uri).read_text() if ex.markdown_uri else None
+    except OSError:
+        return None
+
+
+def r10_private_hire(f: Facts) -> RuleResult:
+    text = _document_text(f.ex)
+    if text is None:
+        return _skip("R10", R10, "the document text is not available")
+    if not PRIVATE_HIRE.search(text):
+        return _fail("R10", R10, "soft", "PH_USE_NOT_SHOWN", "the document does not say the vehicle is covered for private-hire use")
+    return _pass("R10", R10)
+
+
+def _name(value: str | None) -> str:
+    return re.sub(r"[^A-Z0-9 ]", " ", (value or "").upper()).strip()
+
+
+def r11_holder(f: Facts) -> RuleResult:
+    holder = _name(f.ex.value("policy_holder"))
+    known = [n for n in (_name(f.cc.fms_holder), _name(f.cc.driver_name)) if n]
+    if not holder or not known:
+        return _skip("R11", R11, "no policyholder on the document, or none in FMS")
+    if max(fuzz.token_set_ratio(holder, n) for n in known) < HOLDER_MIN_SCORE:
+        return _fail("R11", R11, "soft", "HOLDER_MISMATCH", f"the document is in the name of {holder}; FMS holds {f.cc.fms_holder or 'no holder'} "
+                                                              f"(driver {f.cc.driver_name or 'unknown'})")
+    return _pass("R11", R11, holder)
+
+
 #: what each check reads: the extraction JSON fields, and what it compares them with (shown by scripts/check_json.py and docs)
 READS = {
     "R1": "flags (ENCRYPTED_DOC, UNREADABLE, EXTRACTION_FAILED), doc_type",
@@ -180,6 +224,8 @@ READS = {
     "R7": "fields.start  vs  the expiry FMS holds for the vehicle",
     "R8": "fields.policy_no  vs  the policy numbers FMS holds for other vehicles",
     "R9": "flags (SUSPICIOUS_TEXT)",
+    "R10": "the OCR markdown text (private-hire wording)",
+    "R11": "fields.policy_holder  vs  the FMS policyholder and the driver's name",
 }
 
 CHECKS: list[tuple[str, str, Callable[[Facts], RuleResult]]] = [
@@ -188,6 +234,7 @@ CHECKS: list[tuple[str, str, Callable[[Facts], RuleResult]]] = [
 #: the optional checks, by id; config.yml `checks.extra` lists the ones that run (after R1-R5)
 EXTRA_CHECKS: dict[str, tuple[str, Callable[[Facts], RuleResult]]] = {
     "R6": (R6, r6_one_expiry), "R7": (R7, r7_no_gap), "R8": (R8, r8_policy_unique), "R9": (R9, r9_no_instructions),
+    "R10": (R10, r10_private_hire), "R11": (R11, r11_holder),
 }
 
 

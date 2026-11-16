@@ -4,7 +4,7 @@ Workflows that help CDG's Driver Relations team keep driver and vehicle records 
 
 | Workflow | What it does | Read more |
 |---|---|---|
-| **DR-10: PHC insurance update** | Finds private-hire cars with expiring insurance, emails reminders, reads returned documents with OCR and an LLM, runs five checks, and sends the results to an officer review app | [PHC Insurance Update/README.md](PHC%20Insurance%20Update/README.md) |
+| **DR-10: PHC insurance update** | Finds private-hire cars with expiring insurance, emails reminders, reads returned documents with OCR and an LLM, runs its checks, and sends the results to an officer review app | [PHC Insurance Update/README.md](PHC%20Insurance%20Update/README.md) |
 | **DR-13: Vocational license (taxi) update** | A Streamlit app that lists taxi drivers with expiring licences, checks them against simulated OneMotoring and Traffic Police portals, sends the first SMS reminder automatically, plans follow-up calls, and takes officer decisions and vehicle returns | [Vocational License (Taxi) Update/README.md](Vocational%20License%20(Taxi)%20Update/README.md) |
 
 ```

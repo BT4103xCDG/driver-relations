@@ -9,6 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "simulation"))
 
 from dr10 import states                                                    # noqa: E402
+from dr10.validate_insurance.checks import active_checks                   # noqa: E402
 from dr10.context import build_context                                     # noqa: E402
 from dr10.ocr_extraction.classify import classify                          # noqa: E402
 from dr10.ocr_extraction.ocr import read_document                          # noqa: E402
@@ -108,7 +109,7 @@ def test_the_emails_tab_shows_every_email_both_ways_tied_to_its_case(scenario):
     assert convs["case_id"].is_unique and not convs.loc[convs["status"] == states.CLOSED, "awaiting driver"].any()
     assert emails.daily_volume(mail).values.sum() == len(mail)
     att = next(a for atts in mail["attachments"] for a in atts if a["file_uri"])
-    assert emails.preview_file(att["file_uri"])[:4] == b"\x89PNG" and len(emails.checks_for(ctx, att["doc_key"])) == 5
+    assert emails.preview_file(att["file_uri"])[:4] == b"\x89PNG" and len(emails.checks_for(ctx, att["doc_key"])) == len(active_checks(ctx.config))
 
 
 def test_the_email_filters(scenario):

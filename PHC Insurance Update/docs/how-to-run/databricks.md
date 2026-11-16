@@ -43,7 +43,7 @@ Open each notebook in `PHC Insurance Update/notebooks/` and click **Run all** (o
 | # | Notebook | What it does | You should see (run date 2026-10-25) |
 |---|---|---|---|
 | 1 | `01_setup` | loads `mock_data/fms/*.csv` into the mock FMS, emails the 9 test documents, opens cases and creates reminder drafts | `fms: loaded, 311 vehicles`, `documents: 9 delivered`, `cases ... created 77` |
-| 2 | `02_daily_ingestion` | FMS query, reminders, reads the 9 documents (OCR, LLM), the 5 checks, routing | `3_extract extracted 9`, `3_route routed 9: 3 AUTO_VERIFIED, 1 NEEDS_REVIEW, 5 RESUBMISSION_REQUESTED` (the same split as on a laptop) |
+| 2 | `02_daily_ingestion` | FMS query, reminders, reads the 9 documents (OCR, LLM), the 5 checks, routing | `3_extract extracted 9`, `3_route routed 9: 4 NEEDS_REVIEW, 5 RESUBMISSION_REQUESTED` (the same split as on a laptop; 3 / 1 / 5 with only R1-R5) |
 | 3 | `03_weekly_reminders` | follow-ups, call list, compliance gaps | `compliance_gaps 0`; follow-ups appear once a week has passed (run again with `run_date=2026-11-02`) |
 
 Each notebook ends with `dbutils.notebook.exit(<json summary>)`, so a job run or `tools/run_notebook.sh` prints the result.

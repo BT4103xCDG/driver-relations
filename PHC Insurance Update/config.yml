@@ -57,8 +57,9 @@ thresholds:
   max_attachment_mb: 20      # Larger attachments are not read: the driver is asked for a smaller file
   max_emails_per_sender_per_day: 30      # Mail beyond this from one address waits for the next daily run (protects the officer queue and the LLM budget)
 
-checks:                               # extra checks, off until the team agrees (each one only sends documents to an officer, never rejects)
-  extra: []                           # any of R6 (conflicting expiry dates), R7 (gap in cover), R8 (policy number on another vehicle), R9 (instructions in the text)
+checks:                               # checks after R1-R5; each one only sends a document to an officer, never rejects it
+  extra: [R6, R7, R8, R9, R10, R11]   # R6 conflicting expiry dates, R7 gap in cover, R8 policy number on another vehicle, R9 instructions in the text,
+                                      # R10 no private-hire use shown, R11 policyholder differs from FMS and the driver. Remove one to switch it off
 
 reminder_calendar:                    # when reminder drafts are created; the call_task row puts a case on the officer call list
   - {workflow: dr10, profile: default, step: reminder_1, offset_days: 30, action: REMIND, channel: draft, active: 1}
@@ -84,6 +85,8 @@ reason_catalog:                       # driver wording of each reason; hard reas
   - {code: COVERAGE_GAP, severity: soft, driver_message: ""}
   - {code: POLICY_REUSED, severity: soft, driver_message: ""}
   - {code: SUSPICIOUS_TEXT, severity: soft, driver_message: ""}
+  - {code: PH_USE_NOT_SHOWN, severity: soft, driver_message: ""}
+  - {code: HOLDER_MISMATCH, severity: soft, driver_message: ""}
 
 templates:                            # emails only: no SMS. Placeholders: {token} {veh} {name} {expiry} {days_text} {reason_text} {start} {end} {until}
   reminder_email:
