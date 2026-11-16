@@ -211,5 +211,5 @@ One file, five steps per test document: OCR gives text → it looks like insuran
 - The data is synthetic plus 9 test-pack documents; real documents will be messier.
 - One LLM reads every document; a confident wrong answer is only caught by R2-R5. With five checks, holder, insurer, gap and policy-number problems no longer stop a document.
 - One model endpoint and no fallback: if Databricks is down or over budget, documents wait for an officer and are read again on the next run. The endpoint may be billed on a paid workspace.
-- Not tested live: the Delta (Spark) store, the cluster run, a real FMS or mailbox.
+- Tested on Databricks serverless (Delta store, live LLM, the review app on Databricks Apps); not tested on a classic cluster, or with a real FMS or mailbox.
 - DR-13 still uses SMS (see `docs/PROJECT_SUMMARY.md` at the repo root).
