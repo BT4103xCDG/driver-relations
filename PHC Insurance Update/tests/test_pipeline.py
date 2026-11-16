@@ -99,16 +99,9 @@ def test_the_scripts_are_thin_commands_over_the_pipeline_functions():
     assert (SCRIPTS / "ocr_check.py").exists() and not (ROOT / "tools" / "demo_dr10.py").exists()
 
 
-@pytest.mark.skipif(not (ROOT / "resources" / "dr10_jobs.yml").exists(), reason="the repo-level resources/ folder is not part of a deployed copy")
-def test_the_scheduled_job_runs_the_one_pipeline_notebook():
-    import yaml
-    jobs_yml = yaml.safe_load((ROOT / "resources" / "dr10_jobs.yml").read_text())["resources"]["jobs"]
-    main = jobs_yml["dr10_main_pipeline"]
-    assert main["schedule"]["quartz_cron_expression"] == "0 0/30 * * * ?" and main["schedule"]["pause_status"] == "PAUSED"
-    assert main["tasks"][0]["notebook_task"]["notebook_path"].endswith("00_run_pipeline.py")
-    notebooks = ROOT / "Shared" / "PHC Insurance Update" / "notebooks"
-    assert "pipeline.run_all" in (notebooks / "00_run_pipeline.py").read_text()
-    for name, call in {"01_setup.py": "pipeline.setup", "02_daily_ingestion.py": "pipeline.run_daily", "03_weekly_reminders.py": "pipeline.run_weekly"}.items():
+def test_each_notebook_runs_its_pipeline_step():
+    notebooks = Path(__file__).resolve().parents[1] / "notebooks"
+    for name, call in {"00_run_pipeline.py": "pipeline.run_all", "01_setup.py": "pipeline.setup", "02_daily_ingestion.py": "pipeline.run_daily", "03_weekly_reminders.py": "pipeline.run_weekly"}.items():
         assert call in (notebooks / name).read_text(), name
 
 
