@@ -55,3 +55,6 @@ def test_live_and_simulation_share_a_history_but_not_their_changes(tmp_path):
     again.prepare(date(2026, 10, 28))
     assert again.live_day() == date(2026, 10, 28) and escalated(again.live, "2026-10-28", live_case)   # Live kept and brought up to date
     assert again.sim_day() == date(2026, 10, 28) and not escalated(again.sim, "2026-10-28", sim_case)  # Simulation fresh
+    redeployed = Worlds(tmp_path, build, FIRST, seed=3, test_pack=False, code_version="new code")   # same disk, other code
+    redeployed.prepare(date(2026, 10, 28))
+    assert redeployed.live_day() == date(2026, 10, 28) and not escalated(redeployed.live, "2026-10-28", live_case)   # Live made again

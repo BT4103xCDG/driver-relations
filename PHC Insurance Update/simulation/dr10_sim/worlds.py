@@ -6,6 +6,8 @@
                              One saved copy per day.
     <root>/live/             LIVE: what an officer works on. Made from the baseline's today the first time, then kept: only today can be
                              changed (the app shows no other day), and each new real day is simulated onto it when the app opens.
+                             Made again from the baseline when the code changed (a redeploy keeps the app's disk, so an old Live would
+                             otherwise keep the old code's history).
     <root>/sim/              SIMULATION: a sandbox, rebuilt from the baseline at every start and on Restart. Any day can be shown and changed:
                              a saved day opens instantly; going forward from a changed day, or past today, simulates the days in between.
 """
@@ -74,17 +76,30 @@ def _relocate(folder: Path, old: str, new: str) -> None:
             path.write_text(text.replace(old, new))
 
 
+def _code_version() -> str:
+    """A hash of everything that shapes the simulated history: the pipeline, the simulation, config.yml and the mock data."""
+    project = Path(__file__).resolve().parents[2]
+    files = sorted(p for folder in ("src/dr10", "simulation/dr10_sim", "mock_data") for p in (project / folder).rglob("*")
+                   if p.is_file() and p.suffix in (".py", ".csv", ".yml"))
+    digest = hashlib.sha1()
+    for path in [*files, project / "config.yml"]:
+        digest.update(str(path.relative_to(project)).encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
 def _fingerprint(root: Path) -> str:
     files = sorted(p for folder in ("tables", "sim") for p in (root / folder).rglob("*") if p.is_file())
     return hashlib.sha1("".join(f"{p.relative_to(root)}:{p.stat().st_size}:{p.stat().st_mtime_ns};" for p in files).encode()).hexdigest()
 
 
 class Worlds:
-    def __init__(self, root: str | Path, build: Build, first_day: date, seed: int = 3, test_pack: bool = True, officers_stop_days: int = 5):
+    def __init__(self, root: str | Path, build: Build, first_day: date, seed: int = 3, test_pack: bool = True, officers_stop_days: int = 5,
+                 code_version: str | None = None):
         """officers_stop_days: simulated officers work the queue until this many days before today, so the documents drivers sent in the
         last days are waiting for a person (to approve, review or send back)."""
         self.root, self.build, self.first_day, self.seed, self.test_pack = Path(root), build, first_day, seed, test_pack
         self.officers_until = timedelta(days=officers_stop_days)
+        self.code_version = code_version or _code_version()
         self.baseline, self.live, self.sim = self.root / "baseline", self.root / "live", self.root / "sim"
         self.progress: dict[str, Any] = {"done": 0, "total": 0, "day": None, "ready": False, "error": None}
         self._lock = threading.Lock()
@@ -109,8 +124,12 @@ class Worlds:
                 set_automatic_reminders(self.build(str(work), yesterday.isoformat())(), False, "sim")   # from today an officer sends them
                 _simulate(self.build, work, today, officers=lambda day: False, progress=self._tick, save_to=self.baseline)
                 shutil.rmtree(work, ignore_errors=True)
+                built_with = self.root / "live_built_with.txt"
+                if self.live.exists() and (not built_with.exists() or built_with.read_text() != self.code_version):
+                    shutil.rmtree(self.live)                                   # made by other code: its history would not match
                 if not self.live.exists():
                     _copy(self.baseline / today.isoformat(), self.live)
+                    built_with.write_text(self.code_version)
                 self.catch_up_live(today)
                 self.restart_sim(today)
                 self.progress["ready"] = True
