@@ -27,7 +27,8 @@
 | Dashboard views | | `04_dashboard_views` | `view_ddl(...)` |
 | App check | | `05_review_app_check` | `ReviewService(...).queue()` |
 | Why did OCR / the LLM fail | `scripts/ocr_check.py` | `06_ocr_check` | `eval.main.check_documents(ctx)` |
-| Try the five checks on a JSON | `scripts/check_json.py` | | `validate_insurance.main.check_json(...)` |
+| Try the checks on a JSON | `scripts/check_json.py` | | `validate_insurance.main.check_json(...)` |
+| Put a test email of your own in the simulated mailbox (local) | `scripts/send_test_email.py` | | `ctx.mailbox.deliver(...)` |
 
 ## Where `result = pipeline.run_all(ctx)` runs
 
