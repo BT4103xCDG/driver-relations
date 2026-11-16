@@ -1,7 +1,7 @@
 # Databricks notebook source
 # MAGIC %md
 # MAGIC # 05 · DR-10 officer review app
-# MAGIC The review queue, case review (hard / soft counts, one summary, the 5 checks in order), bulk approval and the dashboard run as a Databricks App
+# MAGIC Today's work, the case window (hard / soft counts, one summary, the 5 checks in order), bulk approval and the dashboard run as a Databricks App
 # MAGIC (`resources/dr10_app.yml`, entry point `src/dr10/app/main.py`). This notebook checks the service layer the app uses.
 
 # COMMAND ----------

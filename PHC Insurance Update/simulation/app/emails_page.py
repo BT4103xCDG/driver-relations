@@ -93,7 +93,7 @@ def open_email(row) -> None:
         status = statuses.get(case, "no case")
         st.subheader(f"Conversation · {case or 'not matched to a case'}")
         todo = ("  \n⚠️ Not matched to a case: link it on Officer review → Unmatched mail." if not case else
-                "  \n⚠️ Needs manual review: work the case on Officer review → Case review.") if row["needs_review"] else ""
+                "  \n⚠️ Needs manual review: open the case on Officer review → Today's work.") if row["needs_review"] else ""
         st.caption(f"Case status: **{status}** · driver {row['address']}{todo}")
         thread = mail[mail["case_id"] == case] if case else mail[mail["email_id"] == row["email_id"]]
         for _, r in thread.iterrows():
