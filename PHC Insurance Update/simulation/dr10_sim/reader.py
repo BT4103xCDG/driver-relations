@@ -21,6 +21,11 @@ def _test_pack_records() -> list[dict[str, Any]]:
                  doc_type=d.doc_type, end_candidates=[d.end] if d.end else []) for d in TEST_DOCUMENTS if d.vehicle_no]
 
 
+def _misread(end: str | None) -> str | None:
+    """The expiry an AI might return for an `ai_misread` document: a year later than printed, so it is not in the OCR text."""
+    return f"{int(end[:4]) + 1}{end[4:]}" if end else end
+
+
 class TruthReader:
     available = True
     last_provider = "scenario-truth"
@@ -30,8 +35,9 @@ class TruthReader:
 
     def _records(self) -> list[dict[str, Any]]:
         generated = [dict(vehicle_no=d["printed_vehicle"], policy_holder=d["holder"], insurer=d["insurer"], policy_no=d["policy_no"],
-                          start=d["start"], end=d["end"], issue=d["issue"], doc_type=d["doc_type"], end_candidates=[d["end"]] if d["end"] else [])
-                     for d in load_documents(self.root, self.folder).values() if d["fault"] not in ("not_insurance", "unreadable")]
+                          start=d["start"], end=end, issue=d["issue"], doc_type=d["doc_type"], end_candidates=[end] if end else [])
+                     for d in load_documents(self.root, self.folder).values() if d["fault"] not in ("not_insurance", "unreadable")
+                     for end in [_misread(d["end"]) if d["fault"] == "ai_misread" else d["end"]]]
         return generated + _test_pack_records()
 
     def complete_json(self, system: str, user: str, max_tokens: int = 600) -> dict[str, Any]:

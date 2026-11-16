@@ -28,14 +28,14 @@ Build = Callable[[str, str], Callable[[], Any]]          # (root, run date) -> a
 
 
 def _simulate(build: Build, root: Path, through: date, officers: Callable[[date], bool], progress: Callable[[date], None] | None = None,
-              save_to: Path | None = None) -> None:
+              save_to: Path | None = None, review_examples_on: date | None = None) -> None:
     """Simulate the folder's world day by day after its last simulated day, up to and including `through`."""
     last = parse_any(ScenarioState(root).data["last_day"])
     while last < through:
         last += timedelta(days=1)
         if progress:
             progress(last)
-        run(build(str(root), (last - timedelta(days=1)).isoformat())(), 1, officers=officers(last))
+        run(build(str(root), (last - timedelta(days=1)).isoformat())(), 1, officers=officers(last), review_examples_on=review_examples_on)
         if save_to is not None:
             _copy(root, save_to / last.isoformat())
 
@@ -104,7 +104,7 @@ class Worlds:
                 new_scenario(self.build(str(work), start), start, seed=self.seed, test_pack=self.test_pack, unmatched_examples=True)
                 yesterday = today - timedelta(days=1)
                 _simulate(self.build, work, yesterday, officers=lambda day: day < today - self.officers_until, progress=self._tick,
-                          save_to=self.baseline)
+                          save_to=self.baseline, review_examples_on=yesterday)   # today opens with documents an officer has to judge
                 from dr10.ingestion.reminders import set_automatic_reminders      # reminders went out by themselves in the history;
                 set_automatic_reminders(self.build(str(work), yesterday.isoformat())(), False, "sim")   # from today an officer sends them
                 _simulate(self.build, work, today, officers=lambda day: False, progress=self._tick, save_to=self.baseline)
@@ -132,7 +132,7 @@ class Worlds:
     def catch_up_live(self, today: date) -> None:
         """Real days passed since Live was last opened: simulate them (drivers reply, the daily run), leaving each day's queue for officers."""
         if self.live.exists() and self.live_day() and self.live_day() < today:
-            _simulate(self.build, self.live, today, officers=lambda day: False)
+            _simulate(self.build, self.live, today, officers=lambda day: False, review_examples_on=today - timedelta(days=1))
 
     # ---- simulation -----------------------------------------------------------------------------------------------------------------
     def sim_day(self) -> date | None:

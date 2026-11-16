@@ -27,7 +27,7 @@ from cdg_common.adapters import Attachment, EmailMessage
 from cdg_common.config import Config
 from cdg_common.dates import parse_any
 
-from dr10 import tokens
+from dr10 import states, tokens
 from dr10.context import Context
 
 from .documents import FAULTS, make_spec, render
@@ -129,6 +129,21 @@ class DriverSim:
         msg = EmailMessage("", address, [], subject, body, f"{today.isoformat()}T{hour:02d}:{minute:02d}:00",
                            [Attachment(spec.filename, spec.content_type, render(spec, rng))])
         return self.ctx.mailbox.deliver(msg)
+
+    def send_review_example(self, today: date) -> list[str]:
+        """A driver still waiting to reply sends a document whose expiry the AI misreads (`ai_misread`), so the demo always has a case on
+        Needs officer review where the AI and the OCR disagree. The first reminded case, in vehicle order, whose cover runs another week."""
+        chosen = []
+        for veh, d in sorted(self.state.drivers.items()):
+            case = self.ctx.casebook().get(d["case_id"]) if d.get("case_id") else None
+            expiry = parse_any((self.ctx.fms.get_policy(veh) or {}).get("INS_EXPIRY"))
+            if (case and case["status"] == states.REMINDED and d["stage"] == "waiting" and d["pending"] is None and d["profile"] != "silent"
+                    and expiry and expiry >= today + timedelta(days=7)):
+                chosen.append(d)
+                break
+        for d in chosen:
+            self.schedule(d, today, "COI", "ai_misread", force_pdf=True)
+        return self.deliver_due(today)
 
     def step(self, today: date) -> dict[str, int]:
         read = self.read_outbox(today)

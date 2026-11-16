@@ -87,7 +87,7 @@ def deliver_unmatched_examples(ctx: Context, state: ScenarioState) -> int:
     return len(mail)
 
 
-def run_day(ctx: Context, state: ScenarioState, day: date, officers: bool = True) -> dict[str, Any]:
+def run_day(ctx: Context, state: ScenarioState, day: date, officers: bool = True, review_examples: bool = False) -> dict[str, Any]:
     clock = ctx.clock
     out: dict[str, Any] = {"day": day.isoformat()}
     clock.set_date(day, 9)
@@ -95,6 +95,8 @@ def run_day(ctx: Context, state: ScenarioState, day: date, officers: bool = True
     out["routed"] = {k: v for k, v in daily["3_route"].items() if k in states.ROUTES and v}
     clock.set_date(day, 12)
     out["drivers"] = DriverSim(ctx, state, state.data["seed"]).step(day)
+    if review_examples:                                            # documents for an officer to judge, waiting in tomorrow's queue
+        out["review_examples"] = len(DriverSim(ctx, state, state.data["seed"]).send_review_example(day))
     if officers:
         clock.set_date(day, 16)
         out["officers"] = {k: v for k, v in work_queue(ctx, state).items() if v}
@@ -106,13 +108,15 @@ def run_day(ctx: Context, state: ScenarioState, day: date, officers: bool = True
     return out
 
 
-def run(ctx: Context, days: int, officers: bool = True, progress: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+def run(ctx: Context, days: int, officers: bool = True, progress: Callable[[dict[str, Any]], None] | None = None,
+        review_examples_on: date | None = None) -> dict[str, Any]:
     state = ScenarioState(ctx.root, ctx.config.get("sim.folder", "sim"))
     if not state.data.get("last_day"):
         raise ValueError("no scenario to continue: start one with new_scenario()")
     first, log = parse_any(state.data["last_day"]) + timedelta(days=1), []
     for n in range(days):
-        entry = run_day(ctx, state, first + timedelta(days=n), officers)
+        day = first + timedelta(days=n)
+        entry = run_day(ctx, state, day, officers, review_examples=day == review_examples_on)
         log.append(entry)
         if progress:
             progress(entry)
