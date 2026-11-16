@@ -35,7 +35,9 @@ from .emails import template_of
 from .state import ScenarioState
 
 PROFILES = {"prompt": 0.45, "late": 0.20, "cover_note_first": 0.10, "sloppy": 0.15, "silent": 0.10}
-DEFAULTS = dict(photo_rate=0.35, no_token_rate=0.10, profiles=PROFILES)
+DEFAULTS = dict(photo_rate=0.0, no_token_rate=0.10, profiles=PROFILES)   # PDFs: OCR on a borderline photo reads differently from run to run
+                                                                       # and machine to machine, so the demo would differ between laptop and
+                                                                       # Databricks. Photos still come from the test pack and the unreadable fault.
 
 
 #: how a driver reacts to each department template (config.yml); every other template asks for a document
