@@ -11,7 +11,7 @@
 
 ## Limitations
 - Synthetic results are an estimate, not production evidence; 20 documents is a small sample and real documents will be messier.
-- One LLM reads every document; a confident wrong answer is caught only by checks R2-R5. Only five checks remain: holder, insurer, policy-number, gap, period and private-hire problems no longer stop a document.
+- One LLM reads every document; a confident wrong answer is caught only by the checks. Holder, gap, private-hire, reused-policy and conflicting-date problems send a document to an officer (R6-R11); the approved insurer, the policy-number format and the period length are not checked.
 - One model endpoint, no fallback: if Databricks is down or over budget, documents wait for an officer and are read again on the next run. The endpoint may be billed.
 - Text typed in an email body is not read; an officer handles those replies.
 - Spark store and cluster run tested only via the local parquet store and DuckDB.
@@ -21,5 +21,5 @@
 - **Unmatched mail:** the sender gets no reply, unmatched mail older than a few days is not flagged, junk cannot be dismissed, and the case picker has no search by vehicle or driver.
 - **Reminder drafts:** editing the name, vehicle or expiry does not change the message text; an edited "To" address is not written back to FMS; two officers pressing Send at the same moment can both send it; the reminder days are also fixed in code (`REMINDER_OFFSETS`), not only in `config.yml`.
 - **Refused reminders:** an address the mail server keeps refusing is tried, and logged, on every run; it does not move to the call list after repeated failures.
-- **Optional checks R6-R9** are written and tested but off until CDG agrees to them.
+- **Approved insurer list:** CDG has not sent it, so no check compares the insurer against it.
 - **Databricks:** the daily run with the live LLM and the review app were verified on Databricks (2026-11-16); the scheduled job (`dr10_main_pipeline`) has not been run as a schedule.

@@ -92,7 +92,7 @@ def test_case_detail_shows_fields_ordered_checks_summary_history_and_the_documen
     assert by["vehicle_no"].value == V["gap"] and by["end"].value == "2026-11-20" and by["policy_holder"].value == NAMES["gap"]
     assert by["end"].grounded is True and by["policy_holder"].editable_key == "policy_holder" and not hasattr(by["end"], "confidence")
     assert by["vehicle_no"].editable_key is None                                      # the vehicle is never editable
-    assert list(d.rules.columns) == ["rule_id", "name", "status", "severity", "reason", "detail"] and d.rules.rule_id.tolist() == ["R1", "R2", "R3", "R4", "R5"]
+    assert list(d.rules.columns) == ["rule_id", "name", "status", "severity", "reason", "detail"] and d.rules.rule_id.tolist() == [f"R{i}" for i in range(1, 12)]
     failed = d.rules[d.rules.status == "FAIL"]
     assert failed.reason.tolist() == ["EXPIRING_SOON"] and "days of cover left" in failed.detail.iloc[0]
     assert d.summary.startswith("0 hard and 1 soft checks failed.") and (d.hard_failed, d.soft_failed) == (0, 1) and "stub summary" in d.summary and "Insurance is not expired" in d.summary
