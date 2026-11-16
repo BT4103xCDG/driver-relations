@@ -9,7 +9,7 @@ FMS and the mailbox are simulated. The OCR and the LLM are real.
 1. **Finds the cases.** It queries the FMS for vehicles expiring within 60 days, overdue, or with no insurance on record, and opens one case per vehicle.
 2. **Prepares driver reminders.** Drafts are created only for identifiable insurance expiring within 30, 14, or 7 days. Overdue and uninsured cases do not receive reminder emails; they go on the officer's call list. Officers can review and send eligible drafts individually or use **Send all**. There is no SMS or automated calling.
 3. **Reads the documents.** OCR turns each document into markdown, and the LLM fills a JSON of fields from that markdown.
-4. **Runs five checks.**
+4. **Runs the checks.** R1-R5 decide whether the insurance is valid; R6-R11 only send a doubtful document to an officer.
 
    | Check | Question |
    |---|---|
@@ -18,6 +18,12 @@ FMS and the mailbox are simulated. The OCR and the LLM are real.
    | R3 | Is the insurance not expired? |
    | R4 | Does it extend the cover FMS already holds? |
    | R5 | Are the extracted values really written in the document? |
+   | R6 | Does the document give a single expiry date? |
+   | R7 | Does the new cover start without a gap? |
+   | R8 | Is the policy number not used by another vehicle? |
+   | R9 | Is the text free of instructions aimed at the model? |
+   | R10 | Does it cover private-hire use? |
+   | R11 | Is the policyholder the one FMS holds, or the driver? |
 
 5. **Routes the result.**
 

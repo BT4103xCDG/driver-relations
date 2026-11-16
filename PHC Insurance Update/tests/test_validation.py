@@ -16,6 +16,7 @@ from dr10.validate_insurance.summary import count_failures, plain_summary, summa
 from helpers import StubLlm
 
 CFG = Config.load(extra_dirs=[CONFIG_FILE])
+CFG.settings["checks"] = {"extra": []}           # these tests are about the five core checks; test_edge_cases covers R6-R11
 RUN = date(2026, 10, 25)
 CASE = CaseContext("DR10-SMH3292H-20261031", "SMH3292H", "LIM KIM CHEW", date(2026, 10, 31), RUN)
 GOOD = dict(vehicle_no="SMH3292H", policy_holder="LIM KIM CHEW", insurer="ETIQA", policy_no="EM-26-123456", start="2026-11-01", end="2027-10-31", issue="2026-10-20")

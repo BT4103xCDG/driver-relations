@@ -35,14 +35,14 @@ There are three commands you run one after the other (the demo), and one pipelin
                      │     a read new driver emails; match each to a case (token, sender, plate); auto-replies, floods, oversized
                      │       files, duplicates and early renewals are handled first (section 4)
                      │     b OCR (text layer or RapidOCR) -> markdown file -> classify (COI / cover letter / other) -> LLM fills the JSON
-                     │     c five checks -> hard failure: RESUBMISSION_REQUESTED (driver emailed) | soft: NEEDS_REVIEW | none: AUTO_VERIFIED
+                     │     c the checks (R1-R11) -> hard failure: RESUBMISSION_REQUESTED (driver emailed) | soft: NEEDS_REVIEW | none: AUTO_VERIFIED
                      │       one LLM call: "<n> hard and <m> soft checks failed. <reason>"
                      ├─ DAY 0  expired vehicles with no cover note running -> due for de-association (an officer removes them)
                      └─ 4 REFRESH the dashboard tables
 
  weekly (Mondays)    unanswered rejections get the next email; rejected cases near expiry -> call list; cover notes about to lapse are chased
 
- officer app         queue -> case review (hard / soft counts, summary, the five checks) -> approve -> FMS write (needs an approval id) -> CLOSED
+ officer app         queue -> case review (hard / soft counts, summary, the checks) -> approve -> FMS write (needs an approval id) -> CLOSED
 ```
 
 Every step is idempotent (events carry idempotency keys), so a run every 30 minutes is safe: the FMS query only creates what is new, reminder drafts are created once per step, and the LLM is only called for documents not read yet.
@@ -125,13 +125,13 @@ Output: `dr10.extractions`. There is no second extractor, no merge and no score.
 
 ---
 
-## 6. Daily step 3c: the five checks and the route (`validate_insurance/`)
+## 6. Daily step 3c: the checks and the route (`validate_insurance/`)
 
 `checks.run_checks` runs these in order. Each gives **PASS**, **FAIL** (one-sentence reason) or **SKIPPED**.
 
 | # | Check | Fails when | Reason code | Severity |
 |---|---|---|---|---|
-| R1 | Document can be read as an insurance certificate or cover note | PDF encrypted / OCR found almost no text / not an insurance document / the LLM did not answer | ENCRYPTED_DOC, UNREADABLE, NOT_INSURANCE (hard); EXTRACTION_FAILED (soft) | a failure skips R2-R5 |
+| R1 | Document can be read as an insurance certificate or cover note | PDF encrypted / OCR found almost no text / not an insurance document / the LLM did not answer | ENCRYPTED_DOC, UNREADABLE, NOT_INSURANCE (hard); EXTRACTION_FAILED (soft) | a failure skips R2-R11 |
 | R2 | Vehicle number matches the case | none found / a different plate | MISSING_VEHICLE, VEHICLE_MISMATCH | hard |
 | R3 | **Insurance is not expired** | no expiry / every printed expiry is in the past / fewer than 30 days of cover left (not for cover notes) | MISSING_EXPIRY, EXPIRED (hard); EXPIRING_SOON (soft) | |
 | R4 | Extends the current FMS cover | ends on or before the expiry FMS holds | NOT_A_RENEWAL | hard |
@@ -143,16 +143,20 @@ Output: `dr10.extractions`. There is no second extractor, no merge and no score.
 
 Tables: `dr10.check_results` (one row per document per check: `rule_id, name, status, severity, reason, detail`) and `dr10.routes` (route, reasons, `hard_failed`, `soft_failed`, summary).
 
-**What the five checks deliberately do not check** (removed to keep validation to what decides whether the insurance is valid): policy-holder name vs the driver, approved insurer, policy-number format, period length, private-hire wording, gap between old and new cover, conflicting dates, OCR scan quality. A valid policy in someone else's name, or with a gap, now passes. Add a check to `checks.py` (and its reason to `reason_catalog.csv`) if CDG needs one back.
+**Further checks R6-R11** run after R1-R5 (listed in `config.yml` → `checks.extra`; remove one to switch it off). They cover what plan rule I3 asks to verify beyond the vehicle and the dates. Each one is **soft**: a failure sends the document to an officer, never back to the driver:
 
-**Optional checks (off by default).** Four more checks are written and tested but run only when listed in `config.yml` → `checks.extra`. Each one only sends a document to an officer (soft), never rejects it:
+| # | Check | Fails when | Reason code |
+|---|---|---|---|
+| R6 | The document gives a single expiry date | a second, conflicting expiry printed on the document (an edited date) | CONFLICTING_EXPIRY |
+| R7 | The new cover starts without a gap | a new policy that starts days after the old cover ends | COVERAGE_GAP |
+| R8 | The policy number is not used by another vehicle | the same policy number already on file for a different vehicle | POLICY_REUSED |
+| R9 | No instructions hidden in the document text | text written to steer the LLM ("ignore previous instructions" …), flagged `SUSPICIOUS_TEXT` at extraction | SUSPICIOUS_TEXT |
+| R10 | The document covers private-hire use | no private-hire wording (private hire, PHV / PHC, hire or reward, hirer's business) in the document text | PH_USE_NOT_SHOWN |
+| R11 | The policyholder matches FMS | the holder on the document matches neither the holder FMS has on file nor the driver (fuzzy, so OCR slips still match) | HOLDER_MISMATCH |
 
-| # | Check | Catches |
-|---|---|---|
-| R6 | The document gives a single expiry date | a second, conflicting expiry printed on the document (an edited date) |
-| R7 | The new cover starts without a gap | a new policy that starts days after the old cover ends |
-| R8 | The policy number is not used by another vehicle | the same policy number already approved for a different vehicle |
-| R9 | No instructions hidden in the document text | text written to steer the LLM ("ignore previous instructions" …), flagged `SUSPICIOUS_TEXT` at extraction |
+With R6-R11 on, the 9 test documents route 0 auto-verified / 4 needs review / 5 sent back: documents 004 (two expiry dates), 006 (a 2-day gap), the Etiqa cover note (period end and 30-day validity, no private-hire wording) and the Income scan (plate misread) go to an officer, which is what the CDG test pack expects of them. With R1-R5 only it was 3 / 1 / 5, and 004, 006 and Etiqa were auto-verified.
+
+**Not checked:** the approved insurer (CDG's list is still to come), the policy-number format, the period length, OCR scan quality. Add a check to `checks.py` (and its reason to `reason_catalog`) if CDG needs one.
 
 ---
 
@@ -193,7 +197,7 @@ Everything that is not code is in `config.yml`; nothing is hard-coded in the mod
 | `llm` | the Databricks endpoint, our usage budget, answer sizes for the two calls | `cdg_common/llm.py`, `ocr_extraction`, `validate_insurance/summary.py` |
 | `thresholds` | `min_remaining_days` 30, `cover_note_days` 30, `interim_extension_months` 1, `report_window_days` 60, `resubmission_followup_days` 7, `call_task_days` 7, `ocr_min_confidence` 0.5, `unreadable_min_chars` 40, `llm_max_chars` 3500, `chase_no_insurance` 1, `review_seconds_per_case` 45, `bulk_approve_seconds_per_case` 4, `early_renewal_window_days` 90, `max_attachment_mb` 20, `max_emails_per_sender_per_day` 30 (each has a comment) | checks, reminders, follow-up, extraction |
 | `reminder_calendar` | reminders at 30 / 14 / 7 days and the 7-day call task | `ingestion/reminders.py`, `app/main.py` |
-| `checks` | `extra`: the optional checks R6-R9 to run after R1-R5 (empty by default) | `validate_insurance/checks.py` |
+| `checks` | `extra`: the checks R6-R11 that run after R1-R5 (all six by default) | `validate_insurance/checks.py` |
 | `reason_catalog`, `templates` | driver wording of each reason and the hard reasons an officer may pick; the eleven email templates (no SMS). `overdue_email` and `no_insurance_email` are not sent any more: overdue and uninsured vehicles are call-list only | `validate_insurance/responses.py`, `actions/main.py`, `app/main.py` |
 
 Shared across workflows and still in `Shared/Common/cdg_common/ref_data/`: `bucket_boundaries.csv` (the "bucket (days to expiry)" labels) and `sg_public_holidays.csv`.
@@ -209,7 +213,7 @@ One file, five steps per test document: OCR gives text → it looks like insuran
 ## 12. Limits
 
 - The data is synthetic plus 9 test-pack documents; real documents will be messier.
-- One LLM reads every document; a confident wrong answer is only caught by R2-R5. With five checks, holder, insurer, gap and policy-number problems no longer stop a document.
+- One LLM reads every document; a confident wrong answer is only caught by the checks. R6-R11 send doubtful documents (two expiry dates, a gap, a reused policy number, no private-hire wording, another holder) to an officer; the insurer and the policy-number format are not checked.
 - One model endpoint and no fallback: if Databricks is down or over budget, documents wait for an officer and are read again on the next run. The endpoint may be billed on a paid workspace.
-- Not tested live: the Delta (Spark) store, the cluster run, a real FMS or mailbox.
+- Tested on Databricks serverless (Delta store, live LLM, the review app on Databricks Apps); not tested on a classic cluster, or with a real FMS or mailbox.
 - DR-13 still uses SMS (see `docs/PROJECT_SUMMARY.md` at the repo root).

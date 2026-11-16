@@ -43,7 +43,7 @@ Open each notebook in `PHC Insurance Update/notebooks/` and click **Run all** (o
 | # | Notebook | What it does | You should see (run date 2026-10-25) |
 |---|---|---|---|
 | 1 | `01_setup` | loads `mock_data/fms/*.csv` into the mock FMS, emails the 9 test documents, opens cases and creates reminder drafts | `fms: loaded, 311 vehicles`, `documents: 9 delivered`, `cases ... created 77` |
-| 2 | `02_daily_ingestion` | FMS query, reminders, reads the 9 documents (OCR, LLM), the 5 checks, routing | `3_extract extracted 9`, `3_route routed 9: 3 AUTO_VERIFIED, 1 NEEDS_REVIEW, 5 RESUBMISSION_REQUESTED` (the same split as on a laptop) |
+| 2 | `02_daily_ingestion` | FMS query, reminders, reads the 9 documents (OCR, LLM), the 5 checks, routing | `3_extract extracted 9`, `3_route routed 9: 4 NEEDS_REVIEW, 5 RESUBMISSION_REQUESTED` (the same split as on a laptop; 3 / 1 / 5 with only R1-R5) |
 | 3 | `03_weekly_reminders` | follow-ups, call list, compliance gaps | `compliance_gaps 0`; follow-ups appear once a week has passed (run again with `run_date=2026-11-02`) |
 
 Each notebook ends with `dbutils.notebook.exit(<json summary>)`, so a job run or `tools/run_notebook.sh` prints the result.
@@ -69,7 +69,16 @@ More notebooks:
 
 ## 7. The review app
 
-`databricks bundle deploy -t dev`, then start the app `dr10-review-dev` in the workspace (Compute > Apps). The app rebuilds its mock FMS on start; its identity needs `USE CATALOG`, `USE SCHEMA`, `SELECT` and `MODIFY` on the `dr10` and `ops` schemas and `READ VOLUME` on `dr10.files`. Not yet tested on Databricks (see below).
+Run on Databricks Apps on 2026-11-16 (app `dr10-review-hl`, reading tables with the suffix `_hl`). The workspace allows **3 apps** in total and a stopped app still counts, so delete an unused one first (Compute > Apps > the app > ⋮ > Delete).
+
+1. The app deploys only its own folder, so copy the shared code into it before uploading: `cp -R Common/cdg_common "PHC Insurance Update/src/cdg_common"`.
+2. If the notebooks ran with a `schema_suffix`, uncomment `CDG_SCHEMA_SUFFIX` in `app.yaml` and give it the same value.
+3. Create the app with the SQL warehouse as its `sql-warehouse` resource:
+   `databricks apps create --json '{"name": "<app>", "resources": [{"name": "sql-warehouse", "sql_warehouse": {"id": "<warehouse id>", "permission": "CAN_USE"}}]}'`
+4. Grant the app's identity (`service_principal_client_id` in `databricks apps get <app>`): `USE CATALOG` on the catalog; `USE SCHEMA`, `SELECT`, `MODIFY` and `CREATE TABLE` on `dr10<suffix>` and `ops<suffix>` (and `ref<suffix>` if it exists); `READ VOLUME` on `dr10<suffix>.files`.
+5. `databricks apps deploy <app> --source-code-path "/Workspace/Users/<you>/<folder>/PHC Insurance Update"`.
+
+The app rebuilds its mock FMS on its own disk when it starts. FMS changes made in the app are therefore not seen by the notebooks and are lost when the app restarts; the cases and the audit trail are Delta tables and persist.
 
 ## 8. Reset and clean up
 
@@ -95,7 +104,10 @@ DROP SCHEMA workspace.dr10_test CASCADE;  DROP SCHEMA workspace.ops_test CASCADE
 
 ## 10. What has not been verified yet
 
-- A full 02 run on a clean Delta copy with the live LLM, ending in the 3 / 1 / 5 split: the pieces were each verified (Delta writes, OCR on serverless, the LLM answer from serverless, the OCR check notebook), but the test tables from the first runs held stale rows, so the clean end-to-end run on Databricks is still to do.
-- `00_run_pipeline` was run by hand on serverless and completed (setup, daily and, on a Monday, weekly), but as a scheduled job it has not been run; the review app has not been run on Databricks Apps.
+Verified on 2026-11-16 from this repository (a personal folder, tables with the suffix `_hl`, serverless): `01_setup`; `02_daily_ingestion` with the live LLM on clean tables, ending in the 3 / 1 / 5 split with no LLM failures; the unit tests (`99_run_tests`); the review app on Databricks Apps, reading the Delta tables through the SQL warehouse.
+
+Not verified yet:
+
+- `00_run_pipeline` was run by hand on serverless and completed (setup, daily and, on a Monday, weekly), but as a scheduled job it has not been run. `03_weekly_reminders` was not part of the 2026-11-16 run.
 - The tables the first test runs created (`workspace.dr10`, `workspace.ops`, no suffix) hold stale rows from before the fixes. Drop them (section 8) and use `schema_suffix=_test` for a clean run.
 - A cluster (only serverless was used), and anything on `/Workspace/Shared`.

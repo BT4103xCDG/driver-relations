@@ -166,7 +166,7 @@ def test_documents_that_could_not_be_read_for_lack_of_an_llm_are_read_again_when
     assert again["3_extract"]["extracted"] == 8 and again["3_extract"]["llm_failed"] == 0 and again["3_route"]["routed"] == 8       # (the blurry photo was never an LLM failure)
     routes = ctx.store.require("dr10.routes")
     assert len(routes) == 9 and routes.doc_key.is_unique and not routes.reasons.fillna("").str.contains("EXTRACTION_FAILED").any()
-    assert routes.route.value_counts().to_dict() == {states.RESUBMISSION_REQUESTED: 5, states.AUTO_VERIFIED: 3, states.NEEDS_REVIEW: 1}
+    assert routes.route.value_counts().to_dict() == {states.RESUBMISSION_REQUESTED: 5, states.NEEDS_REVIEW: 4}
     assert pipeline.run_daily(ctx)["3_route"]["routed"] == 0
 
 
