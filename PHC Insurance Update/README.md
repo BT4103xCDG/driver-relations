@@ -145,6 +145,8 @@ The same functions run through the notebooks in [notebooks/](notebooks/). State 
 | Scripts and notebooks compared | [how-to-run/README.md](docs/how-to-run/README.md) |
 | Testing on Databricks | [databricks.md](docs/how-to-run/databricks.md) |
 | The five checks, with examples | [validation_checks.md](docs/documentation/validation_checks.md) |
+| Replacing the simulation with CDG's FMS and mailbox (after handover) | [going_live.md](docs/handover/going_live.md) |
+| Deploying the demo app (simulation included) on Databricks | [simulation/deploy/README.md](simulation/deploy/README.md) |
 | How OCR results are validated | [ocr_validation.md](docs/documentation/ocr_validation.md) |
 | LLM endpoint, prompts and budget | [llm_guide.md](docs/documentation/llm_guide.md) |
 | Changing settings in `config.yml` | [threshold_guide.md](docs/documentation/threshold_guide.md) |

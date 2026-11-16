@@ -22,7 +22,7 @@ from cdg_common import ui                                                    # n
 from cdg_common.buckets import DISPLAY_NAME, LABEL_ORDER                     # noqa: E402
 from dr10.app import dashboard, reporting                                   # noqa: E402
 from dr10.app.service import QUEUE_STATES, ReviewService                    # noqa: E402
-from dr10.actions.main import ActionError                                # noqa: E402
+from dr10.actions.main import APPROVABLE, ActionError                    # noqa: E402
 from cdg_common.config import Config                                         # noqa: E402
 from cdg_common.env import on_databricks                                      # noqa: E402
 from dr10.context import build_context                                      # noqa: E402
@@ -173,7 +173,8 @@ with tab_case:
                 st.warning("No document on file for this case.")
         with right:
             st.subheader(f"{d.case['subject_key']} · {d.report_row['DRV_NM']}")
-            st.caption(f"{d.case['status']} · {d.case['bucket']} days to expiry · expires {d.case['expiry_date']} · FMS currently {d.fms_policy and d.fms_policy.get('INS_EXPIRY')}")
+            st.caption(f"{d.case['status']} · {d.case['bucket']} days to expiry · insurance expiry this case is for: {d.case['expiry_date']} · "
+                       f"FMS insurance expiry now: {d.fms_policy and d.fms_policy.get('INS_EXPIRY')} (moves on when a renewal is approved)")
             assignment = d.case["attrs"].get("fms_assignment")
             if assignment == "DUE":
                 st.warning("Insurance expired and there is no cover note: the vehicle is due to be de-associated from the driver in FMS.")
@@ -223,7 +224,9 @@ with tab_case:
                 st.dataframe(d.rules.assign(status=d.rules["status"].map(ICON), reason=d.rules["reason"].fillna("")).rename(
                     columns={"rule_id": "#", "name": "check", "status": "result", "detail": "why"}), hide_index=True, width="stretch")
             a, b, c = st.columns(3)
-            if a.button("Approve" if not edits else "Edit & approve", key="approve", type="primary"):
+            approvable = d.case["status"] in APPROVABLE
+            if a.button("Approve" if not edits else "Edit & approve", key="approve", type="primary", disabled=not approvable,
+                        help=None if approvable else "Only a case with a document that is auto-verified or needs review can be approved."):
                 try:
                     st.success(approved_message(svc.approve(case_id, edits or None)))
                 except ActionError as err:

@@ -16,8 +16,21 @@ def _build(root: str, run_date: str):
     return lambda: build_context(root=root, run_date=run_date, llm=TruthReader(root))
 
 
+def _autostart(root: str) -> None:
+    """DR10_SIM_AUTOSTART="<first day>,<seed>,<days>[,pack]" builds that scenario when there is none, e.g. on a hosted app whose disk was wiped
+    by a restart. Unset (the default on a laptop), the sidebar waits for someone to start one."""
+    spec = os.environ.get("DR10_SIM_AUTOSTART")
+    if not spec or ScenarioState(root).data.get("last_day"):
+        return
+    start, seed, days, *rest = [part.strip() for part in spec.split(",")]
+    with st.spinner(f"Building the demo scenario: {days} simulated days from {start} (about a minute)..."):
+        ctx = new_scenario(_build(root, start), start, seed=int(seed), test_pack="pack" in rest)
+        run(ctx, int(days), officers=False)
+
+
 def sidebar() -> None:
     root = os.environ["CDG_DATA_ROOT"]
+    _autostart(root)
     last = ScenarioState(root).data.get("last_day")
     if last:
         os.environ["CDG_RUN_DATE"] = last                             # the officer review page reads its run date from here

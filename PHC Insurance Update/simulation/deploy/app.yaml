@@ -1,0 +1,9 @@
+# The DEMO deployment: the simulation app (Officer review + Emails + the Next day / Next week buttons) as a Databricks App.
+# Copy this file and requirements.txt from this folder over the ones in "PHC Insurance Update/" in the uploaded copy only, then deploy
+# that folder (simulation/deploy/README.md). The repository's own app.yaml stays the production officer app.
+command: ["streamlit", "run", "simulation/app/main.py", "--server.port", "8000"]
+env:
+  - name: CDG_DATA_ROOT                    # the whole demo (mock FMS, mailbox, cases) lives on the app's own disk: no Delta tables, no warehouse
+    value: /tmp/dr10_demo
+  - name: DR10_SIM_AUTOSTART               # a restart wipes that disk; the first visitor after one gets this scenario rebuilt (first day, seed, days, pack)
+    value: "2026-10-25,3,10,pack"
