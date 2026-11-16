@@ -8,7 +8,6 @@ app:                                  # the officer review app (app/main.py)
   page_title: DR-10 PHC insurance review
   layout: wide
   default_officer: officer.demo
-  queue_hidden_by_default: [RESUBMISSION_REQUESTED]      # statuses the Queue tab does not show until you ask
   dashboard:
     default_group_by: bucket (days to expiry)            # status | bucket (days to expiry) | both
     default_sort_by: bucket (days to expiry)             # bucket (days to expiry) | cases
@@ -19,6 +18,8 @@ sim:                                  # the simulated outside world (simulate_co
   fms_db_file: fms_ins.sqlite
   mailbox_folder: mailbox
   test_documents_received_at: "09:00"                    # time of day (HH:MM) the setup phase stamps on the test-document emails
+  mock_data_as_of: 2026-10-25                            # the day mock_data/fms/*.csv was written for: setup moves its dates by (run date - this), so the demo looks current on any day.
+                                                         # The vehicles of the 9 test documents keep their dates, because the documents have dates printed on them
 
 paths:                                # relative to this file
   test_pack_dir: Data/Mock PHC Insurance Test Pack       # the CDG test documents (the only real files that go through OCR)
@@ -56,6 +57,7 @@ thresholds:
   early_renewal_window_days: 90      # A document for a vehicle with no case yet opens one if its FMS expiry is within this many days
   max_attachment_mb: 20      # Larger attachments are not read: the driver is asked for a smaller file
   max_emails_per_sender_per_day: 30      # Mail beyond this from one address waits for the next daily run (protects the officer queue and the LLM budget)
+  call_again_after_days: 2      # After an officer records a call, the case goes back on the call list no sooner than this if it is still urgent
 
 checks:                               # checks after R1-R5; each one only sends a document to an officer, never rejects it
   extra: [R6, R7, R8, R9, R10, R11]   # R6 conflicting expiry dates, R7 gap in cover, R8 policy number on another vehicle, R9 instructions in the text,
@@ -68,25 +70,25 @@ reminder_calendar:                    # when reminder drafts are created; the ca
   - {workflow: dr10, profile: default, step: call_task, offset_days: 7, action: CALL_TASK, channel: call, active: 1}
 
 
-reason_catalog:                       # driver wording of each reason; hard reasons are the ones an officer may pick when sending a document back
-  - {code: VEHICLE_MISMATCH, severity: hard, driver_message: "The vehicle number on the document does not match your vehicle {veh}."}
-  - {code: EXPIRED, severity: hard, driver_message: "The insurance on this document has already expired."}
-  - {code: NOT_A_RENEWAL, severity: hard, driver_message: "This document does not extend your current cover (it ends on or before {expiry})."}
-  - {code: NOT_INSURANCE, severity: hard, driver_message: "The file you sent is not an insurance certificate or cover note."}
-  - {code: UNREADABLE, severity: hard, driver_message: "We could not read the document. Please send a clear, well-lit photo or the original PDF."}
-  - {code: ENCRYPTED_DOC, severity: hard, driver_message: "The PDF is password-protected. Please send an unlocked copy."}
-  - {code: MISSING_EXPIRY, severity: hard, driver_message: "The expiry date is missing or unclear on the document."}
-  - {code: MISSING_VEHICLE, severity: hard, driver_message: "The vehicle number is missing or unclear on the document."}
-  - {code: NO_PH_COVER, severity: hard, driver_message: "The document does not show cover for private-hire use."}
-  - {code: EXPIRING_SOON, severity: soft, driver_message: ""}
-  - {code: EXTRACTION_FAILED, severity: soft, driver_message: ""}
-  - {code: UNVERIFIED_EXTRACTION, severity: soft, driver_message: ""}
-  - {code: CONFLICTING_EXPIRY, severity: soft, driver_message: ""}
-  - {code: COVERAGE_GAP, severity: soft, driver_message: ""}
-  - {code: POLICY_REUSED, severity: soft, driver_message: ""}
-  - {code: SUSPICIOUS_TEXT, severity: soft, driver_message: ""}
-  - {code: PH_USE_NOT_SHOWN, severity: soft, driver_message: ""}
-  - {code: HOLDER_MISMATCH, severity: soft, driver_message: ""}
+reason_catalog:                       # each reason: the officer's short label and the driver's wording; hard reasons are the ones an officer may pick when sending a document back
+  - {code: VEHICLE_MISMATCH, severity: hard, label: "Wrong vehicle on document", driver_message: "The vehicle number on the document does not match your vehicle {veh}."}
+  - {code: EXPIRED, severity: hard, label: "Document expired", driver_message: "The insurance on this document has already expired."}
+  - {code: NOT_A_RENEWAL, severity: hard, label: "Same cover as FMS already holds", driver_message: "This document does not extend your current cover (it ends on or before {expiry})."}
+  - {code: NOT_INSURANCE, severity: hard, label: "Not an insurance document", driver_message: "The file you sent is not an insurance certificate or cover note."}
+  - {code: UNREADABLE, severity: hard, label: "Document unreadable", driver_message: "We could not read the document. Please send a clear, well-lit photo or the original PDF."}
+  - {code: ENCRYPTED_DOC, severity: hard, label: "PDF is password-locked", driver_message: "The PDF is password-protected. Please send an unlocked copy."}
+  - {code: MISSING_EXPIRY, severity: hard, label: "No expiry date on document", driver_message: "The expiry date is missing or unclear on the document."}
+  - {code: MISSING_VEHICLE, severity: hard, label: "No vehicle number on document", driver_message: "The vehicle number is missing or unclear on the document."}
+  - {code: NO_PH_COVER, severity: hard, label: "Not covered for private hire", driver_message: "The document does not show cover for private-hire use."}
+  - {code: EXPIRING_SOON, severity: soft, label: "Less than 30 days of cover", driver_message: ""}
+  - {code: EXTRACTION_FAILED, severity: soft, label: "Not read yet; AI unavailable", driver_message: ""}
+  - {code: UNVERIFIED_EXTRACTION, severity: soft, label: "AI and OCR disagree on vehicle or expiry", driver_message: ""}
+  - {code: CONFLICTING_EXPIRY, severity: soft, label: "Two expiry dates on document", driver_message: ""}
+  - {code: COVERAGE_GAP, severity: soft, label: "Gap between old and new cover", driver_message: ""}
+  - {code: POLICY_REUSED, severity: soft, label: "Policy number used by another vehicle", driver_message: ""}
+  - {code: SUSPICIOUS_TEXT, severity: soft, label: "Suspicious text in document", driver_message: ""}
+  - {code: PH_USE_NOT_SHOWN, severity: soft, label: "Private-hire use not shown", driver_message: ""}
+  - {code: HOLDER_MISMATCH, severity: soft, label: "Policyholder differs from FMS", driver_message: ""}
 
 templates:                            # emails only: no SMS. Placeholders: {token} {veh} {name} {expiry} {days_text} {reason_text} {start} {end} {until}
   reminder_email:
@@ -122,3 +124,63 @@ templates:                            # emails only: no SMS. Placeholders: {toke
   too_large_email:
     subject: "[{token}] Your file was too large ({veh})"
     body: "Dear {name},\n\nThe file you sent for vehicle {veh} is larger than {limit_mb} MB, so we could not open it. Please reply with a smaller PDF or a photo of the certificate. Keep the subject line unchanged.\n\nDriver Relations, ComfortDelGro"
+
+wording:                              # what the officer app shows: one place for every label (tests check that nothing the system can produce is missing)
+  stages:                             # case status -> the words the History table uses (the lists work out a finer status, app/case_status.py)
+    NEW: Waiting for document
+    REMINDED: Reminder sent
+    DOC_RECEIVED: Checking document
+    AUTO_VERIFIED: Ready to approve
+    NEEDS_REVIEW: Needs officer review
+    RESUBMISSION_REQUESTED: Asked to resend
+    INTERIM_COVER: Temporary cover
+    FMS_UPDATED: Renewed
+    CLOSED: Renewed
+    SUPERSEDED: Replaced
+  call_reasons:                       # why a case is on the call list ({days} = days left today, {until} = cover note end)
+    OVERDUE: insurance expired
+    NO_INSURANCE: no insurance on record
+    NO_EMAIL: no email on file
+    NO_DOC_NEAR_EXPIRY: "{days} days left, no document"
+    NO_VALID_DOC_NEAR_EXPIRY: "{days} days left, no valid document"
+    COVER_NOTE_ENDING: "cover note ends {until}"
+    LOGGED_IN: ask driver to log out of the Driver App
+    OFFICER: escalated by officer
+  call_outcomes:                      # what the officer records after a call; `done: true` takes the case off the call list
+    REACHED: {label: "Reached: driver will send document", done: true}
+    NOT_NEEDED: {label: "Call no longer needed", done: true}
+    NO_ANSWER: {label: "No answer; try again", done: false}
+    WRONG_NUMBER: {label: "Wrong or no number", done: false}
+  events:                             # the History table's "What happened"
+    CASE_OPENED: Case opened from the FMS list
+    STATUS_CHANGE: Status changed
+    REMINDER_DRAFTED: Reminder prepared
+    REMINDER_DRAFT_UPDATED: Reminder edited
+    REMINDER_DRAFT_SUPERSEDED: Reminder replaced by a newer one
+    REMINDER_SKIPPED: Earlier reminder skipped
+    REMINDER_SENT: Reminder sent
+    REMINDER_SEND_FAILED: Reminder failed to send
+    CALL_TASK_CREATED: Added to call list
+    CALL_DONE: Call recorded
+    OFFICER_ESCALATED: Added to call list by officer
+    DOC_RECEIVED: Document received
+    ROUTED: Document checked
+    AUTO_REPLY_SENT: Automatic reply sent to driver
+    RESUBMISSION_SENT: Driver asked to resend
+    FOLLOWUP_SENT: Follow-up sent to driver
+    OFFICER_REJECTED: Sent back by officer
+    APPROVED: Approved by officer
+    FMS_UPDATED: FMS insurance updated
+    INTERIM_APPROVED: Cover note accepted; FMS extended
+    ACK_SENT: Confirmation sent to driver
+    INTERIM_SENT: Cover-note confirmation sent to driver
+    INTERIM_REMINDER_SENT: Official certificate requested
+    DEASSOCIATION_DUE: Due for FMS removal
+    DEASSOCIATION_HELD: "Kept in FMS: cover note running"
+    DEASSOCIATION_BLOCKED: "FMS removal blocked: driver logged in"
+    VEHICLE_DEASSOCIATED: Removed from FMS
+    DRIVER_LOGGED_OUT: Driver logged out of the Driver App
+    OFFICER_MARKED_DONE: Marked done for today
+    DRIVER_EMAIL_LINKED: Driver's email filed (no attachment)
+    OFFICER_REMARK: Remark
+

@@ -5,5 +5,4 @@ command: ["streamlit", "run", "simulation/app/main.py", "--server.port", "8000"]
 env:
   - name: CDG_DATA_ROOT                    # the whole demo (mock FMS, mailbox, cases) lives on the app's own disk: no Delta tables, no warehouse
     value: /tmp/dr10_demo
-  - name: DR10_SIM_AUTOSTART               # a restart wipes that disk; the first visitor after one gets this scenario rebuilt (first day, seed, days, pack)
-    value: "2026-10-25,3,10,pack"
+# The app opens on today (set up fresh the first time). The sidebar's date picker shows any day from 25 Oct 2026; days are simulated when chosen.

@@ -11,7 +11,7 @@ Two demos, clearly labelled: **the CDG test pack = real documents; the simulatio
 
 ## Running order (details TBD)
 1. Real documents: the pipeline on the CDG test pack (setup, daily run, Case review of a rejection, a cover note, a review case).
-2. The process: Next day a few times with the simulated officers off, approve cases live, open an email thread (rejected, then accepted).
+2. The process: on Live, open Today's work, approve a renewal and review the Income scan from the case window, remove an expired vehicle from FMS, open an email thread (rejected, then accepted). Then switch to Simulation and press Next day a few times to show the process moving on.
 3. Business value: the headline table from `baseline_report.md`, on a slide.
 4. Assumptions and limitations (`assumptions_and_limits.md`).
 

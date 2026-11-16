@@ -9,7 +9,7 @@
 
 # COMMAND ----------
 
-dbutils.widgets.text("run_date", "2026-10-25")
+dbutils.widgets.text("run_date", "")                       # empty = today; a date (YYYY-MM-DD) replays that day
 import os
 import sys
 _nb = dbutils.notebook.entry_point.getDbutils().notebook().getContext().notebookPath().get()

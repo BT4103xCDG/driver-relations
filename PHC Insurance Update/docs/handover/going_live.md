@@ -57,7 +57,7 @@ Credentials (FMS API key, mailbox account) come from a Databricks secret scope, 
 |---|---|
 | `src/dr10/context.py` | Default `mode` to `"live"` (or read it from an environment variable). Replace `from . import simulate_connection` with an import of your connector package. Pass the connector settings instead of the `sim:` folder and SQLite file names. |
 | `config.yml` | Replace the `sim:` section with your connector settings (keep the Driver Relations address there). Remove `paths.test_pack_dir`, `paths.mock_data_dir` and `databricks.local_data_dir`. Remove `app.default_officer`. |
-| `src/dr10/app/main.py` | Delete the block in `get_context` that rebuilds the mock FMS (`load_mock_fms`). Replace the "Officer id" text box with the signed-in user: on Databricks Apps, `st.context.headers["X-Forwarded-Email"]`. |
+| `src/dr10/app/main.py` | Delete the block in `get_context` that rebuilds the mock FMS (`load_mock_fms`), and the lines at the top that read the data folder and run date from `st.session_state` (`cdg_root`, `cdg_run_date`, `cdg_read_only`; only the demo's Live / Simulation switch sets them). Replace the "Officer id" text box with the signed-in user: on Databricks Apps, `st.context.headers["X-Forwarded-Email"]`. |
 | `app.yaml` | Delete `CDG_RUN_DATE` (the app then uses today's date) and any `CDG_SCHEMA_SUFFIX`. |
 | `src/dr10/pipeline.py` | Delete `setup`, `clear` and `load_data`, and the `setup` call in `run_all`. |
 | `notebooks/02_daily_ingestion.py`, `03_weekly_reminders.py` | Delete the `pipeline.setup(ctx)` line. |
@@ -67,7 +67,7 @@ Credentials (FMS API key, mailbox account) come from a Databricks secret scope, 
 
 | Path (under `PHC Insurance Update/`) | What it is |
 |---|---|
-| `simulation/` | The demo app (Emails page, Next day / Next week, scenario builder), simulated drivers and officers, generated documents, the stand-in LLM reader, and `simulation/deploy/` (the demo deployment). |
+| `simulation/` | The demo app (Emails page, the Live / Simulation worlds in `dr10_sim/worlds.py`, Next day / Next week, scenario builder), simulated drivers and officers, generated documents, the stand-in LLM reader, and `simulation/deploy/` (the demo deployment). |
 | `src/dr10/simulate_connection/` | The mock FMS and mock mailbox (after step 1 replaces them). |
 | `src/dr10/synthesise_mock_data/` | The setup loader: mock FMS records and test documents into the mock systems. |
 | `mock_data/` | The synthetic FMS records. |

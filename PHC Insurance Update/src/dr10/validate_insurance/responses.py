@@ -31,14 +31,23 @@ def send_template(ctx: Context, case: dict[str, Any], template: str, **values: A
     return {"email": ctx.mailbox.send(EmailMessage("", ctx.config.get("sim.dr_address"), [email], text["subject"], text["body"], ctx.clock.now_iso()))}
 
 
-def send_resubmission(ctx: Context, case: dict[str, Any], doc_key: str, reasons: list[str], followup: bool = False) -> dict[str, str]:
-    """Email the driver. Returns what was sent ({} when there is no usable email: the officer call list covers those drivers)."""
+def draft_resubmission(ctx: Context, case: dict[str, Any], reasons: list[str], followup: bool = False) -> dict[str, str]:
+    """The email asking the driver for a new document, ready to send or to edit: to ('' when FMS has no usable email), subject, body."""
     veh = case["subject_key"]
     email = usable_email((ctx.fms.get_driver(veh) or {}).get("EMAIL"))
-    if not email or "NO_EMAIL" in case["exception_codes"]:
-        return {}
     values = dict(token=case["case_id"], veh=veh, name=(case["attrs"].get("driver_name") or "driver").title(), expiry=case["expiry_date"] or "n/a",
                   reason_text=driver_reason_text(ctx, reasons, veh, case["expiry_date"]))
     template = "encrypted_email" if reasons[:1] == ["ENCRYPTED_DOC"] else ("followup_email" if followup else "resubmission_email")
     text = ctx.config.render(template, **values)
-    return {"email": ctx.mailbox.send(EmailMessage("", ctx.config.get("sim.dr_address"), [email], text["subject"], text["body"], ctx.clock.now_iso()))}
+    return {"to": "" if not email or "NO_EMAIL" in case["exception_codes"] else email, "subject": text["subject"], "body": text["body"]}
+
+
+def send_resubmission(ctx: Context, case: dict[str, Any], doc_key: str, reasons: list[str], followup: bool = False,
+                      message: dict[str, str] | None = None) -> dict[str, str]:
+    """Email the driver: the templated email, or `message` (to, subject, body) as an officer edited it. Returns what was sent
+    ({} when there is no usable address: the officer call list covers those drivers)."""
+    draft = {**draft_resubmission(ctx, case, reasons, followup), **(message or {})}
+    to = usable_email(draft["to"])
+    if not to:
+        return {}
+    return {"email": ctx.mailbox.send(EmailMessage("", ctx.config.get("sim.dr_address"), [to], draft["subject"], draft["body"], ctx.clock.now_iso()))}

@@ -63,4 +63,4 @@ def extract_fields(markdown: str, llm: LlmClient, max_chars: int = 3500, max_tok
     doc_type = data.get("doc_type") if data.get("doc_type") in ("COI", "COVER_LETTER", "OTHER") else None
     unclear = bool(raw_plate) and plate is None                  # a vehicle number is printed but cannot be read as a plate (garbled OCR)
     return Extraction(doc_type=doc_type, fields=values, end_candidates=ends, grounded=grounded, flags=["PLATE_UNCLEAR"] if unclear else [],
-                      note=f"vehicle number read as {raw_plate!r}, not a valid plate" if unclear else None)
+                      note=f"vehicle number read as {raw_plate!r}, not a valid plate" if unclear else None, llm_answer=data)

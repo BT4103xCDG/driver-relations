@@ -45,17 +45,18 @@ def open_cases(ctx: Context, silver: pd.DataFrame) -> dict[str, int]:
     return {"created": created, "refreshed": refreshed, "superseded": superseded}
 
 
-def open_early_renewal_case(ctx: Context, book, veh: str) -> str | None:
+def open_early_renewal_case(ctx: Context, book, veh: str, any_window: bool = False) -> str | None:
     """A driver sent a document before their vehicle reached the FMS report window, so no case exists yet. Open the case the daily
     FMS query would open later (same id), but only when FMS expiry is within `early_renewal_window_days`: a document long after a
-    renewal (a copy sent twice, say) must not open next year's case. Returns the case id, or None."""
+    renewal (a copy sent twice, say) must not open next year's case. any_window: an officer decided to open it anyway (from Unmatched mail).
+    Returns the case id, or None."""
     from cdg_common.buckets import bucket_for_days, days_to_expiry
     from .. import tokens
     policy = ctx.fms.get_policy(veh)
     if not policy or not policy.get("INS_EXPIRY"):
         return None
     days = days_to_expiry(policy["INS_EXPIRY"], ctx.run_date)
-    if days is None or days < 0 or days > int(ctx.config.threshold("early_renewal_window_days", 90)):
+    if days is None or days < 0 or (days > int(ctx.config.threshold("early_renewal_window_days", 90)) and not any_window):
         return None
     case_id = tokens.case_id(veh, policy["INS_EXPIRY"])
     if book.exists(case_id):

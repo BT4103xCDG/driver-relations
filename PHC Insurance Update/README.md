@@ -17,7 +17,7 @@ FMS and the mailbox are simulated. The OCR and the LLM are real.
    | R2 | Does the vehicle number match the case? |
    | R3 | Is the insurance not expired? |
    | R4 | Does it extend the cover FMS already holds? |
-   | R5 | Are the extracted values really written in the document? |
+   | R5 | Does the AI's reading match the OCR text (no guessed or repaired values)? |
    | R6 | Does the document give a single expiry date? |
    | R7 | Does the new cover start without a gap? |
    | R8 | Is the policy number not used by another vehicle? |
@@ -93,21 +93,23 @@ Always pass `--root .data`. The scripts' default location is the folder *above* 
 
 To start again, delete `.data`. To run all the steps in one command, as the schedule does, use `scripts/run_pipeline.py`.
 
-**Expected result:** the daily run should route the nine documents as 3 `AUTO_VERIFIED`, 1 `NEEDS_REVIEW` and 5 `RESUBMISSION_REQUESTED`. See [Known issues](#known-issues) for why `Income.png` can shift this to 3 / 0 / 6.
+**Expected result:** the daily run should route the nine documents as 4 `NEEDS_REVIEW` and 5 `RESUBMISSION_REQUESTED` (3 / 1 / 5 with only checks R1-R5). See [Known issues](#known-issues) for why `Income.png` can shift this to 3 needs review / 6 sent back.
 
-To see the reminder review examples, use run date `2026-11-13` for setup and the app. Automatic delivery is off by default and can be enabled in the Reminders tab. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Reminders tab; missing-email and missing-name issues appear on their individual reminder drafts and are not sent automatically. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
+The mock FMS dates move with the run date (setup shifts them from `sim.mock_data_as_of`), so the reminder review examples appear on any day. Automatic delivery is off by default and can be enabled in the Reminders tab. The mock fleet includes D-7, D-14, and D-30 cases, shown on the Reminders tab; missing-email and missing-name issues appear on their individual reminder drafts and are not sent automatically. If reusing an existing data root, run setup with `--reset` to reload the mock FMS CSVs.
 
 ### Simulation demo
 
 ```bash
-# Start on day one, leaving the queue for you to work
-.venv/bin/python "PHC Insurance Update/scripts/run_scenario.py" --start 2026-10-25 --days 1 --seed 3 --no-officers
-
-# Open the officer app with the Emails page and next-day controls
-.venv/bin/python -m streamlit run "PHC Insurance Update/simulation/app/main.py"
+# Open the officer app with the Emails page and the Live / Simulation switch
+CDG_DATA_ROOT=.data_demo .venv/bin/python -m streamlit run "PHC Insurance Update/simulation/app/main.py"
 ```
 
-In the sidebar, turn off **Simulated officers work the queue**, because it is on by default and clears the queue for you. Then press **Next day** and watch the counts change as drivers reply. Approve cases on the **Officer review** page, and open a driver's conversation on the **Emails** page.
+When the app starts it simulates the history from 25 Oct 2026 up to today once (about a minute): drivers reply, reminders go out, and simulated officers work the queue until 5 days before today, so the latest documents are left for you. Then the sidebar offers two worlds, each with the **Officer review** and **Emails** pages:
+
+- **Live**: today in Singapore, the way an officer would use it. Only today can be changed. It is kept between restarts and moves on with the real date.
+- **Simulation**: a sandbox with the same history. Pick any day (past, today or ahead) and change anything; **Next day**, **Next week** and **Restart simulation** are in the sidebar. It is rebuilt each time the app starts. Delete the `CDG_DATA_ROOT` folder to rebuild Live too.
+
+Today's work shows three lists, each case on exactly one: **In progress**, **Expired** (insurance ran out; remove the vehicle from FMS) and **Closed** (renewed, or removed from FMS). Click a row to open the case in a window.
 
 To measure the whole process instead of watching it, run all 28 days in one go and write the business-value report:
 

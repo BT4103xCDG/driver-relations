@@ -31,8 +31,27 @@ def load_mock_fms(ctx: Context, reset: bool = False, folder: Path = MOCK_DATA_DI
     frames = {name: pd.read_csv(folder / f"{name}.csv", dtype=str, keep_default_na=False).replace({"": None}) for name in
               ("drivers", "vehicles", "insurance_policies")}
     frames["insurance_policies"]["interim_flag"] = frames["insurance_policies"]["interim_flag"].fillna("0").astype(int)
+    shift = _shift_to_run_date(ctx, frames["insurance_policies"])
     ctx.fms.load_fleet(frames["drivers"], frames["vehicles"], frames["insurance_policies"])
-    return {"loaded": True, "drivers": len(frames["drivers"]), "vehicles": len(frames["vehicles"]), "policies": len(frames["insurance_policies"])}
+    return {"loaded": True, "drivers": len(frames["drivers"]), "vehicles": len(frames["vehicles"]), "policies": len(frames["insurance_policies"]),
+            "dates_moved_days": shift}
+
+
+def _shift_to_run_date(ctx: Context, policies: pd.DataFrame) -> int:
+    """The mock records were written for `sim.mock_data_as_of`. Move their dates by the days since then, so on any run date the fleet looks
+    the same relative to today (as many vehicles expiring next week, overdue, ...). The test documents' vehicles keep their dates: those
+    documents have dates printed on them. Returns the number of days moved (0 on the as-of day itself)."""
+    from cdg_common.dates import parse_any
+    as_of = parse_any(str(ctx.config.get("sim.mock_data_as_of", "")))
+    days = (ctx.run_date - as_of).days if as_of else 0
+    if days:
+        fixed = {doc.case_vehicle for doc in TEST_DOCUMENTS}
+        moving = ~policies["VEH_REGN"].isin(fixed)
+        for column in ("INS_EFFECTIVE", "INS_EXPIRY", "updated_at"):
+            when = pd.to_datetime(policies.loc[moving, column], errors="coerce")
+            moved = when + pd.Timedelta(days=days)
+            policies.loc[moving, column] = moved.dt.strftime("%Y-%m-%dT%H:%M:%S" if column == "updated_at" else "%Y-%m-%d").where(when.notna(), None)
+    return days
 
 
 def load_test_documents(ctx: Context) -> dict[str, Any]:

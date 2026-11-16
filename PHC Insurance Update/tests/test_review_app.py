@@ -307,11 +307,12 @@ def test_the_streamlit_app_runs_and_an_officer_can_approve_from_it(tmp_path, mon
     assert len(at.dataframe) >= 1 and at.sidebar.text_input[0].value == "officer.demo"
     target = next(c for c in review.casebook().all() if c["status"] == states.AUTO_VERIFIED)
     at.sidebar.text_input[0].set_value("officer.app").run()
-    at.selectbox(key="case_choice").select(target["case_id"]).run()
-    assert not at.exception and any("found in the document" in m.value for m in at.markdown)
+    at.session_state["case_review_pick"] = target["case_id"]                           # as if the officer clicked its row in Case review
+    at.run()
+    assert not at.exception and any("matches the OCR text" in m.value for m in at.markdown)
     assert any("Checks, in order" in m.value for m in at.markdown)
-    at.button(key="approve").click().run()
-    assert not at.exception and any("FMS updated" in s.value for s in at.success)
+    at.button(key=f"review_{target['case_id']}_approve").click().run()
+    assert not at.exception and any("FMS updated" in t.value for t in at.toast)                    # the result shows as a notice after the reload
     assert review.casebook().get(target["case_id"])["status"] == states.CLOSED
     events = review.store.require("ops.case_events")
     assert (events[(events.case_id == target["case_id"]) & (events.event_type == "APPROVED")].actor == "officer.app").all()
@@ -327,7 +328,7 @@ def test_selecting_a_case_does_not_reopen_the_reminder_dialog(tmp_path, monkeypa
     review = build_review_world(tmp_path)
     svc = ReviewService(review, OFFICER)
     draft = svc.reminder_drafts()[0]
-    target_case = svc.queue()["case_id"].iloc[0]
+    target_case = svc.cases("In progress")["Case"].iloc[0]                              # the Show filter opens on In progress
     monkeypatch.setenv("CDG_DATA_ROOT", str(review.root))
     monkeypatch.setenv("CDG_RUN_DATE", "2026-10-25")
     app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
@@ -337,7 +338,8 @@ def test_selecting_a_case_does_not_reopen_the_reminder_dialog(tmp_path, monkeypa
     reminder_input_key = f"reminder_to_{draft['draft_id']}"
     at.button(key=f"review_reminder_{draft['draft_id']}").click().run()
     assert any(item.key == reminder_input_key for item in at.text_input)
-    at.selectbox(key="case_choice").select(target_case).run()
+    at.session_state["case_review_pick"] = target_case
+    at.run()
 
     assert not at.exception, [str(e.value) for e in at.exception]
     assert not any(item.key == reminder_input_key for item in at.text_input)
@@ -431,23 +433,17 @@ def test_bulk_reminder_buttons_only_send_their_own_group(tmp_path, monkeypatch):
     app = Path(__file__).resolve().parents[1] / "src" / "dr10" / "app" / "main.py"
     at = AppTest.from_file(str(app), default_timeout=60).run()
     assert not at.exception, [str(e.value) for e in at.exception]
-    at.button(key="send_all_reminders").click().run()
 
-    assert not at.exception, [str(e.value) for e in at.exception]
-    assert len(sent_to(ctx, "current@example.com")) == 1
-    assert sent_to(ctx, "rolled@example.com") == []
-    assert [draft["draft_id"] for draft in ReviewService(ctx, OFFICER).reminder_drafts()] == [old_draft["draft_id"]]
-
-    reminder_input_key = f"reminder_to_{old_draft['draft_id']}"
+    reminder_input_key = f"reminder_to_{old_draft['draft_id']}"                # the late draft is in its own 30-day group, with today's
     at.button(key=f"review_reminder_{old_draft['draft_id']}").click().run()
     assert any(item.key == reminder_input_key for item in at.text_input)
-    at.button(key="send_all_pending_reminders").click().run()
+    at.button(key="send_all_reminders").click().run()
     assert not at.exception, [str(e.value) for e in at.exception]
     assert not any(item.key == reminder_input_key for item in at.text_input)
     assert "open_reminder_dialog" not in at.session_state
     assert "edit_reminder" not in at.session_state
     assert "resolve_reminder" not in at.session_state
-    assert len(sent_to(ctx, "rolled@example.com")) == 1
+    assert len(sent_to(ctx, "rolled@example.com")) == 1 and len(sent_to(ctx, "current@example.com")) == 1
     assert ReviewService(ctx, OFFICER).reminder_drafts() == []
 
 

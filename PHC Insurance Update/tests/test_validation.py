@@ -39,7 +39,7 @@ def test_there_are_five_named_checks_in_a_fixed_order_and_a_clean_document_passe
     assert len(CHECKS) == 5 and [r.rule_id for r in results] == ["R1", "R2", "R3", "R4", "R5"]
     assert [r.name for r in results] == [
         "Document can be read as an insurance certificate or cover note", "Vehicle number matches the case", "Insurance is not expired",
-        "Extends the current FMS cover", "Extracted values are really written in the document"]
+        "Extends the current FMS cover", "The AI's reading matches the OCR text"]
     assert all(r.status == "PASS" for r in results)
     d = decide(mk(), CASE, CFG)
     assert d.route == states.AUTO_VERIFIED and d.reasons == [] and d.proposal["end"] == "2027-10-31" and d.proposal["interim"] is False
@@ -116,7 +116,7 @@ def test_a_value_the_document_does_not_contain_goes_to_review():
     ex = mk(ungrounded=("end",))
     d = decide(ex, CASE, CFG)
     assert d.route == states.NEEDS_REVIEW and d.reasons == ["UNVERIFIED_EXTRACTION"]
-    assert "end" in [r for r in run_checks(ex, CASE, CFG) if r.rule_id == "R5"][0].detail
+    assert "expiry date" in [r for r in run_checks(ex, CASE, CFG) if r.rule_id == "R5"][0].detail
 
 
 # ---- routing ------------------------------------------------------------------------------------------------------------------------------

@@ -13,6 +13,7 @@ from cdg_common.buckets import days_to_expiry
 from cdg_common.dates import parse_any
 
 from .. import states
+from ..calls import add_to_call_list
 from ..context import Context
 from ..validate_insurance.responses import send_resubmission
 
@@ -34,8 +35,7 @@ def run_weekly_followup(ctx: Context) -> dict[str, int]:
                 if sent and book.record_event(cid, "FOLLOWUP_SENT", payload=sent, idem_key=f"follow:{cid}:{today}"):
                     book.update(cid, next_action_date=(today + timedelta(days=every)).isoformat())
                     counts["followups"] += 1
-            if urgent and book.record_event(cid, "CALL_TASK_CREATED", reason="no valid document and expiry is near", idem_key=f"call:{cid}"):
-                book.transition(cid, states.ESCALATED, reason="no valid document and expiry is near", next_action="CALL", next_action_date=today.isoformat())
+            if urgent and add_to_call_list(ctx, book, case, "NO_VALID_DOC_NEAR_EXPIRY", "no valid document and expiry is near"):
                 counts["call_tasks"] += 1
         elif status == states.INTERIM_COVER:
             until = parse_any(attrs.get("interim_end"))
@@ -43,8 +43,7 @@ def run_weekly_followup(ctx: Context) -> dict[str, int]:
                 continue
             left = (until - today).days
             if left <= 3:
-                if book.record_event(cid, "CALL_TASK_CREATED", reason="cover note about to lapse without the official certificate", idem_key=f"call:{cid}:interim"):
-                    book.transition(cid, states.ESCALATED, reason="cover note about to lapse", next_action="CALL", next_action_date=today.isoformat())
+                if add_to_call_list(ctx, book, case, "COVER_NOTE_ENDING", "cover note about to lapse without the official certificate", suffix=":interim"):
                     counts["interim_escalations"] += 1
             elif left <= 10:
                 reasons = ["NOT_A_RENEWAL"]
@@ -68,6 +67,14 @@ def compliance_gaps(ctx: Context, as_of=None) -> list[dict[str, Any]]:
         if expiry is None or expiry >= as_of:
             continue
         case = open_cases.get(row.VEH_REGN)
-        if case is None or case["status"] not in handled:
+        called = case is not None and _recently_called(ctx, case)
+        if case is None or (case["status"] not in handled and not called):
             gaps.append({"VEH_REGN": row.VEH_REGN, "INS_EXPIRY": row.INS_EXPIRY, "case_status": case and case["status"]})
     return gaps
+
+
+def _recently_called(ctx: Context, case: dict[str, Any]) -> bool:
+    """An officer recorded a call within call_again_after_days: the case is being handled even though it is off the call list for now."""
+    last = parse_any(case["attrs"].get("last_call_done"))
+    return bool(last) and (ctx.run_date - last).days <= int(ctx.config.threshold("call_again_after_days", 2))
+

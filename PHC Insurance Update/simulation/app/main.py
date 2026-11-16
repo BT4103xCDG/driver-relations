@@ -4,7 +4,7 @@
 
     Officer review   src/dr10/app/main.py, run unchanged as a page (its changes show up here automatically)
     Emails           the department <-> driver exchange: filterable, click an email to open its conversation and attachments
-    sidebar          the simulated day; next day / next week (drivers reply, officers work the queue); start a new scenario
+    sidebar          Live (today, history since 25 Oct 2026) or Simulation (any day, changeable, Restart simulation)
 
 Data: CDG_DATA_ROOT, default ./.data_scenario (the scenario data, not the normal demo data). Start a scenario from the sidebar or with
 scripts/run_scenario.py; the app's run date follows the simulated day.
@@ -28,5 +28,5 @@ page = st.navigation([
     st.Page(PROJECT / "src" / "dr10" / "app" / "main.py", title="Officer review", icon="📋", url_path="review", default=True),
     st.Page(HERE / "emails_page.py", title="Emails", icon="✉️", url_path="emails"),
 ])
-controls.sidebar()
-page.run()
+if controls.sidebar():                                               # False while the history is still being built
+    page.run()
