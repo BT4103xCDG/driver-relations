@@ -10,5 +10,5 @@ pyyaml
 databricks-sdk
 openpyxl
 reportlab>=4.0
-opencv-python==4.10.0.84        # pinned: newer wheels abort at import on Databricks (OpenSSL FIPS self-test)
+opencv-python-headless==4.10.0.84   # pinned: newer wheels abort at import on Databricks (OpenSSL FIPS self-test); headless: App containers have no libGL
 rapidocr-onnxruntime==1.2.3     # OCR; same pin as Common/requirements.txt
