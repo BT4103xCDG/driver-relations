@@ -1,7 +1,9 @@
 # The DEMO deployment: the simulation app (Officer review + Emails, Live and Simulation) as a Databricks App.
 # Copy this file and requirements.txt from this folder over the ones in "PHC Insurance Update/" in the uploaded copy only, then deploy
 # that folder (simulation/deploy/README.md). The repository's own app.yaml stays the production officer app.
-command: ["streamlit", "run", "simulation/app/main.py", "--server.port", "8000"]
+# Databricks App containers have no libGL, so the desktop OpenCV build (which rapidocr-onnxruntime pulls in) cannot load and every photo
+# fails OCR. On start, swap it for the headless build (same cv2, no libGL needed), then start the app.
+command: ["sh", "-c", "python -m pip uninstall -y opencv-python > /tmp/cv2_swap.log 2>&1; python -m pip install --no-deps --force-reinstall opencv-python-headless==4.10.0.84 >> /tmp/cv2_swap.log 2>&1; streamlit run simulation/app/main.py --server.port 8000"]
 env:
   - name: CDG_DATA_ROOT                    # the whole demo (mock FMS, mailbox, cases) lives on the app's own disk: no Delta tables, no warehouse
     value: /tmp/dr10_demo
